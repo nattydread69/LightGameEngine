@@ -140,6 +140,7 @@ the wrong place for licence checking. Applications that sell editions supply the
 
 ## Current limitations
 
+- **Start-up failures:** `LightVulkanBackend` throws `lge::PlatformUnavailableError` (`Platform/PlatformUnavailableError.h`) when the machine cannot run Vulkan or open a window (needs LightVulkanGraphics 3.5). `what()` is a message for the player and `technicalDetail()` the underlying error; catch it, show the message and exit, or fall back to `HeadlessPlatform`. A missing `libvulkan` itself fails at load time, before any code runs.
 - **Rendering features** are those LightVulkanGraphics provides: lit/unlit instanced
   primitives (cube, sphere, cylinder, cone, capsule) with per-object colour, emissive
   and optional texture; vertex-coloured custom meshes; up to 16 directional/point/spot

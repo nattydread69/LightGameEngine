@@ -19,6 +19,7 @@
 #include "LightGameEngine/Backends/LightVulkanBackend.h"
 
 #include "LightGameEngine/Input/InputState.h"
+#include "LightGameEngine/Platform/PlatformUnavailableError.h"
 #include "LightGameEngine/Rendering/ResourceHandle.h"
 
 #include "GlfwKeyMap.h"
@@ -782,7 +783,19 @@ LightVulkanBackend::LightVulkanBackend(LightVulkanBackendConfig const& config)
 	createInfo.height = static_cast<int>(config.height);
 	createInfo.shaderPath = config.shaderDirectory.string();
 	createInfo.enableConsoleOutput = config.graphicsConsoleOutput;
+	// A machine that cannot run Vulkan is reported as PlatformUnavailableError so applications can show a clear message.
+#ifdef LVG_HAS_GRAPHICS_UNAVAILABLE_ERROR
+	try
+	{
+		impl_->graphics = std::make_unique<lg::lightVulkanGraphics>(config.title, createInfo);
+	}
+	catch (lg::GraphicsUnavailableError const& error)
+	{
+		throw PlatformUnavailableError(error.what(), error.technicalDetail());
+	}
+#else
 	impl_->graphics = std::make_unique<lg::lightVulkanGraphics>(config.title, createInfo);
+#endif
 
 	lg::lightVulkanGraphics& graphics = *impl_->graphics;
 	// The engine owns camera and input; turn off the library's built-in controls.
