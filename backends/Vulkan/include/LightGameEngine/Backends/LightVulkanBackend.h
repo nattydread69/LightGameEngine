@@ -63,6 +63,13 @@ public:
 	[[nodiscard]] WindowExtent framebufferExtent() const override;
 	void requestClose() override;
 
+	// Fullscreen on the primary monitor at its current video mode, or back to the windowed size and place it had before. Call it
+	// from the frame callback (run() has shown the window by then), on the thread that owns the backend, not from the constructor's
+	// aftermath: on Wayland a window put on a monitor while still hidden reports fullscreen but never takes the monitor's size. The
+	// swapchain follows through the library's own resize handling.
+	void setFullscreen(bool fullscreen);
+	[[nodiscard]] bool isFullscreen() const noexcept;
+
 	// IRenderer
 	MeshHandle createMesh(MeshDescription const& description) override;
 	void destroyMesh(MeshHandle mesh) override;

@@ -55,7 +55,7 @@ struct Upload {
 size_t readPayload(char* output, size_t size, size_t count, void* user) {
 	auto& upload = *static_cast<Upload*>(user);
 	size_t const available = upload.payload.size() - upload.offset;
-	size_t const bytes = std::min(size * count, available);
+	size_t const bytes = (std::min)(size * count, available); // parentheses: windows.h (via curl) defines a min macro
 	if (bytes) {
 		std::memcpy(output, upload.payload.data() + upload.offset, bytes);
 		upload.offset += bytes;
