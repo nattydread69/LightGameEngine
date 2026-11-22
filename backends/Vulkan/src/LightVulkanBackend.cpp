@@ -251,6 +251,11 @@ struct LightVulkanBackend::Impl
 {
 	std::unique_ptr<lg::lightVulkanGraphics> graphics;
 	GLFWwindow* window = nullptr;
+	// Where the window was and how big before it went fullscreen, to put it back.
+	int windowedX = 0;
+	int windowedY = 0;
+	int windowedWidth = 0;
+	int windowedHeight = 0;
 
 	HandlePool<MeshTag, MeshDescription> meshes;
 	HandlePool<MaterialTag, MaterialRecord> materials;
@@ -840,6 +845,38 @@ LightVulkanBackend::~LightVulkanBackend()
 		glfwSetScrollCallback(impl_->window, scrollRelay.previous);
 		scrollRelay = {};
 	}
+}
+
+void LightVulkanBackend::setFullscreen(bool const fullscreen)
+{
+	GLFWwindow* const window = impl_->window;
+	if (fullscreen == isFullscreen())
+	{
+		return;
+	}
+	if (fullscreen)
+	{
+		GLFWmonitor* const monitor = glfwGetPrimaryMonitor();
+		GLFWvidmode const* const mode = monitor != nullptr ? glfwGetVideoMode(monitor) : nullptr;
+		if (mode == nullptr)
+		{
+			return; // no monitor to fill: stay windowed
+		}
+		glfwGetWindowPos(window, &impl_->windowedX, &impl_->windowedY);
+		glfwGetWindowSize(window, &impl_->windowedWidth, &impl_->windowedHeight);
+		glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
+	}
+	else
+	{
+		int const width = impl_->windowedWidth > 0 ? impl_->windowedWidth : 1280;
+		int const height = impl_->windowedHeight > 0 ? impl_->windowedHeight : 720;
+		glfwSetWindowMonitor(window, nullptr, impl_->windowedX, impl_->windowedY, width, height, GLFW_DONT_CARE);
+	}
+}
+
+bool LightVulkanBackend::isFullscreen() const noexcept
+{
+	return glfwGetWindowMonitor(impl_->window) != nullptr;
 }
 
 void LightVulkanBackend::run(FrameFunction const& frame)

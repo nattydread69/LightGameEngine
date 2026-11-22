@@ -165,3 +165,7 @@ LightVulkanGraphics texture cache     GPU image + descriptor, cached by path
 `RenderResourceCache` owns the handles it creates and releases them through the
 renderer in `release*()` or its destructor. Invalidation is explicit: there is no
 reference counting or hot reload.
+
+## Fullscreen
+
+`LightVulkanBackend::setFullscreen(bool)` / `isFullscreen()` switch between fullscreen on the primary monitor (at its current video mode) and the window (`glfwSetWindowMonitor`). Leaving fullscreen restores the windowed position and size the window had before. The swapchain follows through the graphics library's own resize handling; call these on the thread that owns the backend. Call them from the frame callback, once the window is showing: on Wayland a window put on a monitor while it is still hidden reports fullscreen but never takes the monitor's size (a black screen), so there is deliberately no "start fullscreen" config option.
