@@ -43,7 +43,7 @@ Dependencies point downwards only. Each box is a CMake target (alias in brackets
 
 | Module | Responsibility |
 |---|---|
-| **Core** | `Transform` and coordinate conventions, `GameClock`, `FixedTimestep`, the ECS `Registry` (header-only), `InputState`/`ActionMap`, `AssetManager`. Depends only on GLM. |
+| **Core** | `Transform` and coordinate conventions, `GameClock`, `FixedTimestep`, the ECS `Registry` (header-only), `InputState`/`ActionMap`, `AssetManager`, and `lge::json` (an ordered JSON document model with a strict, depth-limited reader and a stable writer). Depends only on GLM. |
 | **Physics** | 2D AABB/circle overlap, contact and ray tests; `CollisionWorld2D` with layer masks and sort-and-sweep pair finding. Independent of the ECS and rendering. |
 | **AI** | `GridMap` + `GridPathfinder` (A*, optional diagonals without corner cutting); stateless steering helpers. No behaviour is hard-coded; games write their own state machines. |
 | **Rendering** | The backend-independent `IRenderer`, `RenderScene` snapshot types, `ResourceHandle`/`HandlePool`, `RenderResourceCache`. No GPU code. |

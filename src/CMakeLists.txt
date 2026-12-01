@@ -6,6 +6,7 @@ lge_add_library(LightGameCore Core
 		Math/Transform.cpp
 		Core/FixedTimestep.cpp
 		Core/GameClock.cpp
+		Core/Json.cpp
 		Input/InputState.cpp
 		Input/ActionMap.cpp
 		Assets/AssetManager.cpp

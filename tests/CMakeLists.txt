@@ -9,6 +9,7 @@ function(lge_add_test_suite name)
 endfunction()
 
 lge_add_test_suite(CoreTests CoreTests.cpp)
+lge_add_test_suite(JsonTests JsonTests.cpp)
 lge_add_test_suite(EcsTests EcsTests.cpp)
 lge_add_test_suite(InputTests InputTests.cpp)
 lge_add_test_suite(PhysicsTests PhysicsTests.cpp)
