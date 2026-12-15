@@ -43,7 +43,7 @@ Dependencies point downwards only. Each box is a CMake target (alias in brackets
 
 | Module | Responsibility |
 |---|---|
-| **Core** | `Transform` and coordinate conventions, `GameClock`, `FixedTimestep`, the ECS `Registry` (header-only), `InputState`/`ActionMap`, `AssetManager`, and `lge::json` (an ordered JSON document model with a strict, depth-limited reader and a stable writer). Depends only on GLM. |
+| **Core** | `Transform` and coordinate conventions, `GameClock`, `FixedTimestep`, the ECS `Registry` (header-only), `InputState`/`ActionMap`, `AssetManager`, `lge::json` (an ordered JSON document model with a strict, depth-limited reader and a stable writer), and crash diagnostics: `CrashReporter` (a plain-text report on a fatal signal, an unhandled Windows exception, an uncaught C++ exception or an error the application reports, with recent notes and a stack trace; a minidump too on Windows) and `SessionLog` (copies `std::cerr`/`std::clog` to a file, each line also a crash-report note). Depends only on GLM. |
 | **Physics** | 2D AABB/circle overlap, contact and ray tests; `CollisionWorld2D` with layer masks and sort-and-sweep pair finding. Independent of the ECS and rendering. |
 | **AI** | `GridMap` + `GridPathfinder` (A*, optional diagonals without corner cutting); stateless steering helpers. No behaviour is hard-coded; games write their own state machines. |
 | **Rendering** | The backend-independent `IRenderer`, `RenderScene` snapshot types, `ResourceHandle`/`HandlePool`, `RenderResourceCache`. No GPU code. |
@@ -190,6 +190,24 @@ Combined with `NullRenderer`, or no renderer at all, the whole engine and RobotA
 game logic run without a GPU, window or Vulkan installation. The unit tests, the
 headless RobotArena integration test and the `GettingStarted` example all run this way,
 and `cmake --preset headless` builds without looking for Vulkan at all.
+
+## Crash diagnostics
+
+Install one `lge::CrashReporter` at the top of `main()` and keep it alive for the run; add an `lge::SessionLog` if the program
+writes diagnostics to `std::cerr` (a Windows GUI program has no console, so they are otherwise lost). The application chooses the
+directory, usually beside its user settings, and can call `unacknowledgedReports()`/`acknowledgeReports()` at start to tell the user
+once that the previous session crashed.
+
+- Handlers are process-wide, so only one reporter may exist; its state is the engine's one static. The signal handler is
+  async-signal-safe (no allocation, locks or iostreams) and runs on an alternate stack on the installing thread, so a stack overflow there
+  is still reported. After writing, it hands the signal to the previous handler, so the process still dies of it (core dumps, exit status
+  and sanitizer reports are unchanged). A signal sent by `kill()` or `raise()` is labelled as such rather than given a fault address.
+- Reports are named `crash-YYYYMMDD-hhmmss-pid.txt` (UTC), so names sort by time; the newest `keepReports` are kept.
+- Linux stack lines are `module(+offset)`; symbolise them with `addr2line -f -C -e <the shipped binary> <offset>`, so keep an
+  unstripped copy (or separate debug info) of every released build. On Windows, open the `.dmp` with the matching `.pdb`.
+- `note()` takes a lock: never call it (or write to a logged stream) from an audio or other real-time thread.
+- The Windows code (structured exception filter, `SIGABRT`, minidump through DbgHelp, module+offset frames) has not yet been compiled
+  or run.
 
 ## Design trade-offs
 

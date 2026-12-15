@@ -122,6 +122,30 @@ TestCase const sceneSubmission {"NullRenderer: counts submitted, drawn and rejec
 		checkEqual(renderer.statistics().drawnObjects, std::size_t {0}, "destroyed material invalidates objects safely");
 	}};
 
+TestCase const planePrimitive {"PrimitiveShape::Plane: unit square facing +Y, cached and drawn", []
+	{
+		MeshData const plane = unitPlaneMesh();
+		validateMeshData(plane);
+		checkEqual(plane.vertices.size(), std::size_t {4}, "four vertices");
+		checkEqual(plane.indices.size(), std::size_t {6}, "two triangles");
+		for (MeshVertex const& v : plane.vertices)
+		{
+			check(v.position.y == 0.0f && std::abs(v.position.x) == 0.5f && std::abs(v.position.z) == 0.5f, "corner of the unit square");
+			check(v.normal == glm::vec3 (0.0f, 1.0f, 0.0f), "normal is +Y");
+		}
+		for (std::size_t t = 0; t < 2; ++t)
+		{
+			glm::vec3 const a = plane.vertices[plane.indices[t * 3]].position;
+			glm::vec3 const b = plane.vertices[plane.indices[t * 3 + 1]].position;
+			glm::vec3 const c = plane.vertices[plane.indices[t * 3 + 2]].position;
+			check(glm::cross(b - a, c - a).y > 0.0f, "counter-clockwise seen from +Y");
+		}
+		NullRenderer renderer;
+		RenderResourceCache cache {renderer};
+		check(cache.primitive(PrimitiveShape::Plane) == cache.primitive(PrimitiveShape::Plane), "same handle for the plane");
+		check(!(cache.primitive(PrimitiveShape::Plane) == cache.primitive(PrimitiveShape::Hex)), "hex and plane have their own keys");
+	}};
+
 TestCase const resourceCache {"RenderResourceCache: creates each resource once and releases on destruction", []
 	{
 		NullRenderer renderer;

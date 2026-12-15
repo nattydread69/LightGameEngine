@@ -1,16 +1,22 @@
 # Engine modules, lowest layer first. None of them depends on Vulkan or a window.
 
-# Math, clock, fixed timestep, ECS (header-only), input, asset path resolution.
+# Math, clock, fixed timestep, ECS (header-only), input, asset path resolution, crash reports and the session log.
 lge_add_library(LightGameCore Core
 	SOURCES
 		Math/Transform.cpp
 		Core/FixedTimestep.cpp
 		Core/GameClock.cpp
 		Core/Json.cpp
+		Core/CrashReporter.cpp
+		Core/SessionLog.cpp
 		Input/InputState.cpp
 		Input/ActionMap.cpp
 		Assets/AssetManager.cpp
 	PUBLIC_DEPS glm::glm)
+if(WIN32)
+	# MiniDumpWriteDump, for the crash reporter's minidumps.
+	target_link_libraries(LightGameCore PRIVATE dbghelp)
+endif()
 
 # 2D collision geometry and queries; independent of the ECS and of rendering.
 lge_add_library(LightGamePhysics Physics

@@ -89,6 +89,8 @@ lg::ShapeType toShape(PrimitiveShape const shape)
 		return lg::ShapeType::CAPSULE;
 	case PrimitiveShape::Hex:
 		return lg::ShapeType::HEX;
+	case PrimitiveShape::Plane:
+		break; // drawn as a custom mesh (unitPlaneMesh), see render()
 	}
 	return lg::ShapeType::CUBE;
 }
@@ -1142,13 +1144,15 @@ void LightVulkanBackend::render(RenderScene const& scene)
 		{
 			continue;
 		}
-		if (PrimitiveShape const* const shape = std::get_if<PrimitiveShape>(&mesh->geometry))
+		PrimitiveShape const* const shape = std::get_if<PrimitiveShape>(&mesh->geometry);
+		if (shape != nullptr && *shape != PrimitiveShape::Plane)
 		{
 			impl.syncPrimitive(object, *shape, *material);
 		}
 		else
 		{
-			MeshData const& data = std::get<MeshData>(mesh->geometry);
+			static MeshData const plane = unitPlaneMesh();
+			MeshData const& data = shape != nullptr ? plane : std::get<MeshData>(mesh->geometry);
 			impl.customDraws.push_back(CustomDraw {
 				impl.bakedMesh(object.mesh, data, object.material, material->description),
 				impl.customMaterial(material->description.emissive >= 0.5f),

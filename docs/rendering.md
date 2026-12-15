@@ -25,7 +25,7 @@ class IRenderer
   interpolated world transform in double precision), `RenderLight`s (with optional shadow tuning and a pinned shadow centre) and `ScreenText`
   overlays (optionally on a translucent background panel). It holds no GPU data, and `GameEngine` reuses one instance so its vectors are
   not reallocated every frame.
-- **Supported primitives:** cube, sphere, cylinder, cone, capsule and hex prism, all unit-sized and
+- **Supported primitives:** cube, sphere, cylinder, cone, capsule, hex prism and plane (a flat unit square in XZ facing +Y, drawn by the Vulkan backend as a custom mesh, `unitPlaneMesh()`), all unit-sized and
   centred, scaled by the transform. **Custom meshes** are indexed triangle lists with
   per-vertex position, normal and colour, validated by `validateMeshData()` in every
   backend.

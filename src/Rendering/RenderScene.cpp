@@ -120,6 +120,18 @@ void validateTextureDescription(TextureDescription const& description)
 	}
 }
 
+MeshData unitPlaneMesh()
+{
+	MeshData plane;
+	for (glm::vec2 const corner : {glm::vec2 {-0.5f, -0.5f}, glm::vec2 {-0.5f, 0.5f}, glm::vec2 {0.5f, 0.5f}, glm::vec2 {0.5f, -0.5f}})
+	{
+		plane.vertices.push_back(MeshVertex {glm::vec3 {corner.x, 0.0f, corner.y}, glm::vec3 {0.0f, 1.0f, 0.0f}, glm::vec4 {1.0f}});
+	}
+	// (-,-) -> (-,+) -> (+,+) is counter-clockwise seen from +Y (the normal's side).
+	plane.indices = {0, 1, 2, 0, 2, 3};
+	return plane;
+}
+
 void validateMeshData(MeshData const& data)
 {
 	if (data.vertices.empty() || data.indices.empty())

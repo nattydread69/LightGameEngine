@@ -29,7 +29,7 @@ namespace
 
 std::string primitiveKey(PrimitiveShape const shape)
 {
-	static constexpr std::array<std::string_view, 5> names {"cube", "sphere", "cylinder", "cone", "capsule"};
+	static constexpr std::array<std::string_view, 7> names {"cube", "sphere", "cylinder", "cone", "capsule", "hex", "plane"};
 	return std::string {"<primitive>/"} + std::string {names[static_cast<std::size_t>(shape)]};
 }
 

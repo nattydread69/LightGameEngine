@@ -40,7 +40,9 @@ enum class PrimitiveShape : std::uint8_t
 	Cone,
 	Capsule,
 	// Hexagonal prism, 1 tall along +Y, filling the same unit footprint as a cylinder.
-	Hex
+	Hex,
+	// Flat square in the XZ plane, 1 x 1 centred on the origin, facing +Y (see unitPlaneMesh for the uvs). Scale x and z to size it.
+	Plane
 };
 
 struct MeshVertex
@@ -56,6 +58,10 @@ struct MeshData
 	std::vector<MeshVertex> vertices;
 	std::vector<std::uint32_t> indices;
 };
+
+// The geometry of PrimitiveShape::Plane: four vertices at (+-0.5, 0, +-0.5), normal +Y, counter-clockwise seen from +Y. Vertex uvs are not part of
+// MeshData; applications that need them use u = x + 0.5, v = z + 0.5 (u toward +X, v toward +Z).
+[[nodiscard]] MeshData unitPlaneMesh();
 
 // Throws std::invalid_argument for empty data, incomplete triangles, out-of-range
 // indices or non-finite attributes. Both backends validate with this function.
