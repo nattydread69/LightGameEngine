@@ -70,6 +70,11 @@ public:
 	void setFullscreen(bool fullscreen);
 	[[nodiscard]] bool isFullscreen() const noexcept;
 
+	// Hides the cursor and keeps it inside the window, so the mouse reports unbounded movement (mouse look); false restores the normal
+	// cursor. Call it on the thread that owns the backend, once the window exists (from the frame callback).
+	void setCursorCaptured(bool captured);
+	[[nodiscard]] bool isCursorCaptured() const noexcept;
+
 	// IRenderer
 	MeshHandle createMesh(MeshDescription const& description) override;
 	void destroyMesh(MeshHandle mesh) override;

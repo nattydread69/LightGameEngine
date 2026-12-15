@@ -881,6 +881,16 @@ bool LightVulkanBackend::isFullscreen() const noexcept
 	return glfwGetWindowMonitor(impl_->window) != nullptr;
 }
 
+void LightVulkanBackend::setCursorCaptured(bool const captured)
+{
+	glfwSetInputMode(impl_->window, GLFW_CURSOR, captured ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
+}
+
+bool LightVulkanBackend::isCursorCaptured() const noexcept
+{
+	return glfwGetInputMode(impl_->window, GLFW_CURSOR) == GLFW_CURSOR_DISABLED;
+}
+
 void LightVulkanBackend::run(FrameFunction const& frame)
 {
 	GLFWwindow* const window = impl_->window;
