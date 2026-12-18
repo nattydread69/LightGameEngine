@@ -51,6 +51,16 @@ TestCase const nullRendererLifecycle {"NullRenderer: initialises without any gra
 		checkEqual(renderer.statistics().framesRendered, std::uint64_t {1}, "empty frame rendered");
 	}};
 
+TestCase const blendedMeshMaterial {"NullRenderer: custom mesh blending is opt-in and retained", []
+	{
+		NullRenderer renderer;
+		MaterialDescription description;
+		check(!description.customMeshAlphaBlending, "custom meshes default to opaque");
+		description.customMeshAlphaBlending = true;
+		auto const handle = renderer.createMaterial(description);
+		check(renderer.material(handle)->customMeshAlphaBlending, "blend setting is retained");
+	}};
+
 TestCase const resourceHandles {"NullRenderer: resource handles are generation-checked", []
 	{
 		NullRenderer renderer;

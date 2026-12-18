@@ -273,8 +273,7 @@ struct LightVulkanBackend::Impl
 	std::unordered_map<RenderObjectId, std::uint32_t> textSlotById;
 
 	std::map<BakeKey, lg::MeshHandle> bakedMeshes;
-	std::optional<lg::MaterialHandle> litMaterial;
-	std::optional<lg::MaterialHandle> unlitMaterial;
+	std::array<std::optional<lg::MaterialHandle>, 4> customMaterials;
 	std::vector<CustomDraw> customDraws;
 	std::vector<CustomDraw> submittedCustomDraws;
 	bool customDrawsDirty = false;
@@ -465,13 +464,15 @@ struct LightVulkanBackend::Impl
 		}
 	}
 
-	lg::MaterialHandle customMaterial(bool const unlit)
+	lg::MaterialHandle customMaterial(bool const unlit, bool const blended)
 	{
-		std::optional<lg::MaterialHandle>& cached = unlit ? unlitMaterial : litMaterial;
+		std::optional<lg::MaterialHandle>& cached = customMaterials[(unlit ? 1u : 0u) + (blended ? 2u : 0u)];
 		if (!cached)
 		{
 			lg::MaterialDescription description;
 			description.shaderProgram.selection = unlit ? lg::ShaderSelection::VertexColorUnlit : lg::ShaderSelection::VertexColorLit;
+			description.alphaBlendingEnabled = blended;
+			description.depthWriteEnabled = !blended;
 			cached = graphics->createMaterial(description);
 		}
 		return *cached;
@@ -1163,12 +1164,19 @@ void LightVulkanBackend::render(RenderScene const& scene)
 		{
 			static MeshData const plane = unitPlaneMesh();
 			MeshData const& data = shape != nullptr ? plane : std::get<MeshData>(mesh->geometry);
+			bool const blended = material->description.customMeshAlphaBlending;
+			lg::DrawOptions options;
+			if (blended)
+			{
+				options.layer = lg::RenderLayer::Transparent;
+				options.sortKey = -static_cast<float>(glm::length(object.position - scene.camera.position));
+			}
 			impl.customDraws.push_back(CustomDraw {
 				impl.bakedMesh(object.mesh, data, object.material, material->description),
-				impl.customMaterial(material->description.emissive >= 0.5f),
+				impl.customMaterial(material->description.emissive >= 0.5f, blended),
 				impl.relative(object.position),
 				glm::quat {object.rotation},
-				glm::vec3 {object.scale}});
+				glm::vec3 {object.scale}, options});
 		}
 		++drawn;
 	}

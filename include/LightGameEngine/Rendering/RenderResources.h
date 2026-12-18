@@ -100,6 +100,9 @@ struct MaterialDescription
 	std::filesystem::path texture;
 	glm::vec2 textureTiling {1.0f};
 	std::string name;
+	// For custom meshes (including Plane), blend vertex and base-colour alpha over the scene. Other built-in
+	// primitives use the instanced shape path and do not support this option.
+	bool customMeshAlphaBlending = false;
 };
 
 // How a texture is sampled when magnified or minified.
