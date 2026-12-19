@@ -79,7 +79,9 @@ void NullRenderer::render(RenderScene const& scene)
 	std::size_t drawn = 0;
 	for (RenderObject const& object : scene.objects)
 	{
-		if (meshes_.contains(object.mesh) && materials_.contains(object.material))
+		MaterialDescription const* const material = materials_.get(object.material);
+		if (meshes_.contains(object.mesh) && material != nullptr
+			&& (!material->customMeshTexture.isValid() || textures_.contains(material->customMeshTexture)))
 		{
 			++drawn;
 		}

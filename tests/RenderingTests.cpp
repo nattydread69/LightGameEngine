@@ -266,6 +266,34 @@ TestCase const spritesAreCountedAndStaleOnesRejected {"NullRenderer: sprites nee
 		check(scene.sprites.empty(), "clear empties the sprite list");
 	}};
 
+TestCase const customMeshTextureLifecycle {"Custom mesh UVs and texture handles are validated", []
+	{
+		NullRenderer renderer;
+		MeshData data = triangle();
+		data.uvs = {{0, 0}, {1, 0}};
+		checkThrows<std::invalid_argument>([&] { (void)renderer.createMesh(MeshDescription::custom(data)); }, "incomplete UV array rejected");
+		data.uvs.push_back({0, 1});
+		auto const mesh = renderer.createMesh(MeshDescription::custom(data));
+		TextureDescription encoded;
+		encoded.encoded = {1, 2, 3};
+		auto const texture = renderer.createTexture(encoded);
+		MaterialDescription material;
+		material.customMeshTexture = texture;
+		auto const handle = renderer.createMaterial(material);
+		RenderObject object;
+		object.mesh = mesh;
+		object.material = handle;
+		RenderScene scene;
+		scene.objects.push_back(object);
+		renderer.render(scene);
+		checkEqual(renderer.statistics().drawnObjects, std::size_t {1}, "textured mesh drawn");
+		renderer.destroyTexture(texture);
+		renderer.render(scene);
+		checkEqual(renderer.statistics().rejectedObjects, std::size_t {1}, "stale texture rejects mesh");
+		encoded.path = "also.png";
+		checkThrows<std::invalid_argument>([&] { (void)renderer.createTexture(encoded); }, "multiple image sources rejected");
+	}};
+
 TestCase const atlasFrames {"atlasFrame: sheet cells in reading order, wrapping", []
 	{
 		glm::vec4 const first = atlasFrame(4, 2, 0);

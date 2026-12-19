@@ -190,6 +190,9 @@ struct TextureRecord
 	// Indexed by "lit": the unlit material draws the artwork as is, the lit one takes LightVulkanGraphics' shading.
 	std::array<lg::MaterialHandle, 2> material {};
 	std::array<bool, 2> hasMaterial {};
+	// Custom meshes share a pipeline per texture, lighting and blending mode.
+	std::array<lg::MaterialHandle, 4> meshMaterial {};
+	std::array<bool, 4> hasMeshMaterial {};
 };
 
 // Sprite quads differ only by UV rectangle and tint, so one baked mesh serves every sprite that
@@ -478,6 +481,26 @@ struct LightVulkanBackend::Impl
 		return *cached;
 	}
 
+	lg::MaterialHandle texturedMeshMaterial(TextureRecord& texture, bool const unlit, bool const blended)
+	{
+		std::size_t const index = (unlit ? 1u : 0u) + (blended ? 2u : 0u);
+		if (!texture.hasMeshMaterial[index])
+		{
+			lg::MaterialDescription description;
+#ifdef LVG_HAS_TEXTURED_UNLIT
+			description.shaderProgram.selection = unlit ? lg::ShaderSelection::TexturedUnlit : lg::ShaderSelection::Textured;
+#else
+			description.shaderProgram.selection = lg::ShaderSelection::Textured;
+#endif
+			description.textures[0] = texture.gpu;
+			description.alphaBlendingEnabled = blended;
+			description.depthWriteEnabled = !blended;
+			texture.meshMaterial[index] = graphics->createMaterial(description);
+			texture.hasMeshMaterial[index] = true;
+		}
+		return texture.meshMaterial[index];
+	}
+
 	lg::MeshHandle bakedMesh(MeshHandle const mesh, MeshData const& data, MaterialHandle const material,
 		MaterialDescription const& description)
 	{
@@ -488,12 +511,14 @@ struct LightVulkanBackend::Impl
 		}
 		lg::MeshData baked;
 		baked.vertices.reserve(data.vertices.size());
-		for (MeshVertex const& vertex : data.vertices)
+		for (std::size_t i = 0; i < data.vertices.size(); ++i)
 		{
+			MeshVertex const& vertex = data.vertices[i];
 			lg::MeshVertex out;
 			out.position = vertex.position;
 			out.normal = vertex.normal;
 			out.color = vertex.color * description.baseColor;
+			if (!data.uvs.empty()) out.uv = data.uvs[i] * description.textureTiling;
 			baked.vertices.push_back(out);
 		}
 		baked.indices = data.indices;
@@ -1065,31 +1090,31 @@ TextureHandle LightVulkanBackend::createTexture(TextureDescription const& descri
 	Impl& impl = *impl_;
 	lg::Texture2DDescription gpuDescription;
 	gpuDescription.format = description.srgb ? lg::Texture2DFormat::RGBA8_SRGB : lg::Texture2DFormat::RGBA8_UNORM;
-	gpuDescription.repeat = false;
+	gpuDescription.repeat = description.repeat;
 #ifdef LVG_HAS_TEXTURE_FILTER
 	gpuDescription.filter = description.filter == TextureFilter::Nearest ? lg::Texture2DFilter::Nearest : lg::Texture2DFilter::Linear;
 #endif
 	gpuDescription.generateMipmaps = description.mipmaps;
 	TextureRecord record;
 	record.description = description;
-	if (!description.path.empty())
+	if (!description.path.empty() || !description.encoded.empty())
 	{
-		std::ifstream file(description.path, std::ios::binary);
-		if (!file)
+		std::vector<std::uint8_t> bytes = description.encoded;
+		if (!description.path.empty())
 		{
-			throw std::runtime_error("LightVulkanBackend::createTexture: cannot open " + description.path.string());
+			std::ifstream file(description.path, std::ios::binary);
+			if (!file) throw std::runtime_error("LightVulkanBackend::createTexture: cannot open " + description.path.string());
+			bytes.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
 		}
-		std::vector<char> const bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-		// Clamped, not repeated: a sprite sheet must not bleed in from the opposite edge.
 #ifdef LVG_HAS_TEXTURE_FILTER
 		record.gpu = impl.graphics->createTexture2DFromImage(bytes.data(), bytes.size(), gpuDescription);
 #else
 		// 3.4 cannot choose a filter or skip mipmaps for decoded images.
-		record.gpu = impl.graphics->createTexture2DFromImage(bytes.data(), bytes.size(), gpuDescription.format, false);
+		record.gpu = impl.graphics->createTexture2DFromImage(bytes.data(), bytes.size(), gpuDescription.format, description.repeat);
 #endif
 		if (!record.gpu.isValid())
 		{
-			throw std::runtime_error("LightVulkanBackend::createTexture: cannot decode " + description.path.string());
+			throw std::runtime_error("LightVulkanBackend::createTexture: cannot decode " + (description.path.empty() ? description.name : description.path.string()));
 		}
 	}
 	else
@@ -1124,6 +1149,10 @@ void LightVulkanBackend::destroyTexture(TextureHandle const texture)
 					graphics->destroyMaterial(record.material[which]);
 				}
 			}
+			for (std::size_t which = 0; which < record.meshMaterial.size(); ++which)
+			{
+				if (record.hasMeshMaterial[which]) graphics->destroyMaterial(record.meshMaterial[which]);
+			}
 			graphics->destroyTexture2D(record.gpu);
 		}, impl.frameNumber + framesInFlight + 1});
 }
@@ -1155,6 +1184,9 @@ void LightVulkanBackend::render(RenderScene const& scene)
 		{
 			continue;
 		}
+		TextureRecord* const texture = material->description.customMeshTexture.isValid()
+			? impl.textures.get(material->description.customMeshTexture) : nullptr;
+		if (material->description.customMeshTexture.isValid() && texture == nullptr) continue;
 		PrimitiveShape const* const shape = std::get_if<PrimitiveShape>(&mesh->geometry);
 		if (shape != nullptr && *shape != PrimitiveShape::Plane)
 		{
@@ -1173,7 +1205,8 @@ void LightVulkanBackend::render(RenderScene const& scene)
 			}
 			impl.customDraws.push_back(CustomDraw {
 				impl.bakedMesh(object.mesh, data, object.material, material->description),
-				impl.customMaterial(material->description.emissive >= 0.5f, blended),
+				texture != nullptr ? impl.texturedMeshMaterial(*texture, material->description.emissive >= 0.5f, blended)
+					: impl.customMaterial(material->description.emissive >= 0.5f, blended),
 				impl.relative(object.position),
 				glm::quat {object.rotation},
 				glm::vec3 {object.scale}, options});

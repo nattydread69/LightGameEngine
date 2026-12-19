@@ -18,6 +18,8 @@
 
 #pragma once
 
+#include "LightGameEngine/Rendering/ResourceHandle.h"
+
 #include <glm/glm.hpp>
 
 #include <cstdint>
@@ -57,10 +59,12 @@ struct MeshData
 {
 	std::vector<MeshVertex> vertices;
 	std::vector<std::uint32_t> indices;
+	// Empty, or one texture coordinate per vertex.
+	std::vector<glm::vec2> uvs;
 };
 
-// The geometry of PrimitiveShape::Plane: four vertices at (+-0.5, 0, +-0.5), normal +Y, counter-clockwise seen from +Y. Vertex uvs are not part of
-// MeshData; applications that need them use u = x + 0.5, v = z + 0.5 (u toward +X, v toward +Z).
+// The geometry of PrimitiveShape::Plane: four vertices at (+-0.5, 0, +-0.5), normal +Y, counter-clockwise seen from +Y.
+// UVs use u = x + 0.5, v = z + 0.5 (u toward +X, v toward +Z).
 [[nodiscard]] MeshData unitPlaneMesh();
 
 // Throws std::invalid_argument for empty data, incomplete triangles, out-of-range
@@ -96,13 +100,15 @@ struct MaterialDescription
 	// 0 = fully lit, 1 = drawn at full colour regardless of lighting.
 	float emissive = 0.0f;
 	// Optional texture as a resolved filesystem path (see AssetManager::resolve).
-	// Supported on primitive meshes; empty means untextured.
+	// Supported on instanced primitive meshes; empty means untextured. Custom meshes use customMeshTexture.
 	std::filesystem::path texture;
 	glm::vec2 textureTiling {1.0f};
 	std::string name;
 	// For custom meshes (including Plane), blend vertex and base-colour alpha over the scene. Other built-in
 	// primitives use the instanced shape path and do not support this option.
 	bool customMeshAlphaBlending = false;
+	// Optional texture for custom meshes with UVs. It must outlive the material's use.
+	TextureHandle customMeshTexture;
 };
 
 // How a texture is sampled when magnified or minified.
@@ -114,8 +120,8 @@ enum class TextureFilter : std::uint8_t
 	Nearest
 };
 
-// A 2D image for sprites (and any future textured use). Give either a file path or raw pixels,
-// not both. Pixels are tightly packed 8-bit RGBA, first row at the top of the image.
+// A 2D image for sprites and custom meshes. Give a file path, encoded image bytes or raw pixels.
+// Pixels are tightly packed 8-bit RGBA, first row at the top of the image.
 struct TextureDescription
 {
 	// Resolved filesystem path (see AssetManager::resolve); PNG, JPEG, BMP and TGA are decoded.
@@ -130,9 +136,13 @@ struct TextureDescription
 	// never minified, where averaging neighbouring cells would blur their edges.
 	bool mipmaps = true;
 	std::string name;
+	// Encoded image bytes are an alternative to path or raw RGBA pixels.
+	std::vector<std::uint8_t> encoded;
+	// Repeat coordinates outside 0..1; sprites default to clamping.
+	bool repeat = false;
 };
 
-// Throws std::invalid_argument unless exactly one of path and pixels is given and any pixels
+// Throws std::invalid_argument unless exactly one of path, encoded bytes and pixels is given and any pixels
 // match width * height * 4. Both backends validate with this function.
 void validateTextureDescription(TextureDescription const& description);
 

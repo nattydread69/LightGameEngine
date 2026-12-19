@@ -102,9 +102,10 @@ void validateTextureDescription(TextureDescription const& description)
 {
 	bool const hasPath = !description.path.empty();
 	bool const hasPixels = !description.rgba8.empty();
-	if (hasPath == hasPixels)
+	bool const hasEncoded = !description.encoded.empty();
+	if (static_cast<int>(hasPath) + static_cast<int>(hasPixels) + static_cast<int>(hasEncoded) != 1)
 	{
-		throw std::invalid_argument("TextureDescription: give exactly one of path and rgba8");
+		throw std::invalid_argument("TextureDescription: give exactly one of path, rgba8 and encoded");
 	}
 	if (hasPixels)
 	{
@@ -129,6 +130,7 @@ MeshData unitPlaneMesh()
 	}
 	// (-,-) -> (-,+) -> (+,+) is counter-clockwise seen from +Y (the normal's side).
 	plane.indices = {0, 1, 2, 0, 2, 3};
+	plane.uvs = {{0, 0}, {0, 1}, {1, 1}, {1, 0}};
 	return plane;
 }
 
@@ -141,6 +143,10 @@ void validateMeshData(MeshData const& data)
 	if (data.indices.size() % 3 != 0)
 	{
 		throw std::invalid_argument("MeshData: index count must be a multiple of 3");
+	}
+	if (!data.uvs.empty() && data.uvs.size() != data.vertices.size())
+	{
+		throw std::invalid_argument("MeshData: UV count must match vertex count");
 	}
 	for (std::uint32_t const index : data.indices)
 	{
@@ -166,6 +172,10 @@ void validateMeshData(MeshData const& data)
 		{
 			throw std::invalid_argument("MeshData: vertex attributes must be finite");
 		}
+	}
+	for (glm::vec2 const& uv : data.uvs)
+	{
+		if (!finite(uv)) throw std::invalid_argument("MeshData: UVs must be finite");
 	}
 }
 
