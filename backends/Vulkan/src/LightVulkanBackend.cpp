@@ -47,6 +47,7 @@
 #include <cmath>
 #include <iostream>
 #include <map>
+#include <numbers>
 #include <optional>
 #include <stdexcept>
 #include <tuple>
@@ -277,6 +278,11 @@ struct LightVulkanBackend::Impl
 
 	std::map<BakeKey, lg::MeshHandle> bakedMeshes;
 	std::array<std::optional<lg::MaterialHandle>, 4> customMaterials;
+	std::optional<lg::MeshHandle> skyMesh;
+	std::optional<lg::MaterialHandle> skyMaterial;
+	glm::vec3 skyZenith {-1.0f};
+	glm::vec3 skyHorizon {-1.0f};
+	glm::vec3 skyGround {-1.0f};
 	std::vector<CustomDraw> customDraws;
 	std::vector<CustomDraw> submittedCustomDraws;
 	bool customDrawsDirty = false;
@@ -479,6 +485,65 @@ struct LightVulkanBackend::Impl
 			cached = graphics->createMaterial(description);
 		}
 		return *cached;
+	}
+
+	void collectSky(RenderScene const& scene)
+	{
+		RenderEnvironment const& env = scene.environment;
+		if (!env.gradientSky) return;
+		if (!skyMesh || skyZenith != env.skyZenith || skyHorizon != env.skyHorizon || skyGround != env.skyGround)
+		{
+			lg::MeshData sphere;
+			constexpr int rings = 32;
+			constexpr int segments = 64;
+			for (int j = 0; j <= rings; ++j)
+			{
+				float const latitude = std::numbers::pi_v<float> * (static_cast<float>(j) / rings - 0.5f);
+				float const y = std::sin(latitude);
+				float const radius = std::cos(latitude);
+				glm::vec3 const colour = y >= 0.0f ? glm::mix(env.skyHorizon, env.skyZenith, glm::smoothstep(0.0f, 1.0f, y))
+					: glm::mix(env.skyHorizon, env.skyGround, glm::smoothstep(0.0f, 0.5f, -y));
+				for (int i = 0; i <= segments; ++i)
+				{
+					float const longitude = 2.0f * std::numbers::pi_v<float> * static_cast<float>(i) / segments;
+					lg::MeshVertex vertex;
+					vertex.position = {radius * std::cos(longitude), y, radius * std::sin(longitude)};
+					vertex.normal = -vertex.position;
+					vertex.color = glm::vec4 {colour, 1.0f};
+					sphere.vertices.push_back(vertex);
+				}
+			}
+			for (int j = 0; j < rings; ++j)
+			{
+				for (int i = 0; i < segments; ++i)
+				{
+					auto const a = static_cast<std::uint32_t>(j * (segments + 1) + i);
+					auto const b = a + static_cast<std::uint32_t>(segments + 1);
+					sphere.indices.insert(sphere.indices.end(), {a, b, a + 1, a + 1, b, b + 1});
+				}
+			}
+			lg::MeshHandle const fresh = graphics->createStaticMesh(sphere);
+			if (skyMesh) pendingReleases.push_back(PendingMeshRelease {*skyMesh, frameNumber + framesInFlight + 1});
+			skyMesh = fresh;
+			skyZenith = env.skyZenith;
+			skyHorizon = env.skyHorizon;
+			skyGround = env.skyGround;
+			customDrawsDirty = true;
+		}
+		if (!skyMaterial)
+		{
+			lg::MaterialDescription material;
+			material.shaderProgram.selection = lg::ShaderSelection::VertexColorUnlit;
+			material.depthWriteEnabled = false;
+			material.cullMode = lg::CullMode::None;
+			skyMaterial = graphics->createMaterial(material);
+		}
+		lg::DrawOptions options;
+		options.layer = lg::RenderLayer::Opaque;
+		options.sortKey = -1.0e20f;
+		double const farPlane = std::isfinite(scene.camera.farPlane) && scene.camera.farPlane > 0.0 ? scene.camera.farPlane : 1000.0;
+		float const size = static_cast<float>(std::min(farPlane * 0.995, 1.0e12));
+		customDraws.push_back(CustomDraw {*skyMesh, *skyMaterial, relative(scene.camera.position), glm::quat {1, 0, 0, 0}, glm::vec3 {size}, options});
 	}
 
 	lg::MaterialHandle texturedMeshMaterial(TextureRecord& texture, bool const unlit, bool const blended)
@@ -1175,6 +1240,7 @@ void LightVulkanBackend::render(RenderScene const& scene)
 	impl.applyCamera(scene.camera);
 
 	impl.customDraws.clear();
+	impl.collectSky(scene);
 	std::size_t drawn = 0;
 	for (RenderObject const& object : scene.objects)
 	{

@@ -148,6 +148,19 @@ TestCase const interpolatedExtraction {"GameWorld: extraction interpolates betwe
 		checkNear(scene.objects.front().position.x, 100.0, 1e-12, "teleport suppresses interpolation");
 	}};
 
+TestCase const skyEnvironmentExtraction {"GameWorld: gradient sky settings reach the renderer", []
+	{
+		GameWorld world;
+		world.environment().gradientSky = true;
+		world.environment().skyZenith = {0.2f, 0.3f, 0.8f};
+		world.environment().skyHorizon = {0.6f, 0.7f, 0.9f};
+		RenderScene scene;
+		world.extractRenderScene(scene, 1.0);
+		check(scene.environment.gradientSky, "gradient enabled");
+		check(scene.environment.skyZenith == world.environment().skyZenith, "zenith copied");
+		check(scene.environment.skyHorizon == world.environment().skyHorizon, "horizon copied");
+	}};
+
 TestCase const physicsPushesOutOfWalls {"PhysicsSystem2D: dynamic colliders are pushed out of static walls", []
 	{
 		GameWorld world;

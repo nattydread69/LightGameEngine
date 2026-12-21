@@ -177,6 +177,11 @@ struct RenderEnvironment
 {
 	glm::vec3 clearColor {0.02f, 0.03f, 0.05f};
 	glm::vec3 ambientLight {0.12f, 0.12f, 0.14f};
+	// Optional world-aligned gradient sky. When disabled the clear colour is the background.
+	bool gradientSky = false;
+	glm::vec3 skyZenith {0.18f, 0.35f, 0.7f};
+	glm::vec3 skyHorizon {0.55f, 0.7f, 0.85f};
+	glm::vec3 skyGround {0.16f, 0.18f, 0.2f};
 };
 
 // Snapshot of everything to draw in one frame. It references persistent resources by

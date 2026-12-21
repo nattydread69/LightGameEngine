@@ -63,7 +63,7 @@ built-in keyboard and mouse camera controls are disabled; the engine owns the ca
 | Custom mesh | `createStaticMesh` + `drawMesh` with a `VertexColorLit`/`VertexColorUnlit` material | The material's base colour is baked into the vertex colours, one GPU mesh per (mesh, material) pair, created lazily. Emissive ≥ 0.5 selects the unlit shader. Draw registrations are only rebuilt when the set of custom draws changes, because each `drawMesh` re-sorts the library's draw list. |
 | `RenderCamera` | `setCameraLookAt`, `setCameraProjection`, `setCameraOrthoHeight`, `setCameraFov`, `setCameraPlanes` | Camera roll is not representable. |
 | `RenderLight` | `clearLights` + `addLight` | Only re-sent when the light list changes. At most `MaxForwardLights` (16). |
-| `RenderEnvironment` | `setClearColor`, `setAmbientLight` | Only sent on change. |
+| `RenderEnvironment` | `setClearColor`, `setAmbientLight`, optional gradient sky mesh | Background and ambient are only sent on change; the gradient follows the camera. |
 | `ScreenText` | `createScreenText`, `updateScreenText`, `setScreenTextVisible` | Pooled per text id; capacity grows by recreating. Positions are in swapchain pixels from the top-left. |
 | Material texture | `setObjectTexturePath` (library caches textures by path) | Primitives only. Paths come from `AssetManager::resolve`. |
 | Sprite | textured quad: `createTexture2D*`, a `Textured` alpha-blended material, `drawMesh` in the transparent layer | See Sprites below. |
