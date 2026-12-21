@@ -167,7 +167,7 @@ struct CustomDraw
 // Custom meshes are uploaded per (mesh, material) pair because LightVulkanGraphics'
 // custom-mesh pipeline colours vertices without a per-draw tint; the material's base
 // colour is baked into the vertex colours.
-using BakeKey = std::tuple<std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>;
+using BakeKey = std::tuple<std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, bool>;
 
 struct PendingMeshRelease
 {
@@ -567,9 +567,9 @@ struct LightVulkanBackend::Impl
 	}
 
 	lg::MeshHandle bakedMesh(MeshHandle const mesh, MeshData const& data, MaterialHandle const material,
-		MaterialDescription const& description)
+		MaterialDescription const& description, bool const mirrored)
 	{
-		BakeKey const key {mesh.index, mesh.generation, material.index, material.generation};
+		BakeKey const key {mesh.index, mesh.generation, material.index, material.generation, mirrored};
 		if (auto const found = bakedMeshes.find(key); found != bakedMeshes.end())
 		{
 			return found->second;
@@ -587,6 +587,10 @@ struct LightVulkanBackend::Impl
 			baked.vertices.push_back(out);
 		}
 		baked.indices = data.indices;
+		if (mirrored)
+		{
+			for (std::size_t i = 0; i + 2 < baked.indices.size(); i += 3) std::swap(baked.indices[i + 1], baked.indices[i + 2]);
+		}
 		lg::MeshHandle const handle = graphics->createStaticMesh(baked);
 		bakedMeshes.emplace(key, handle);
 		return handle;
@@ -1270,7 +1274,7 @@ void LightVulkanBackend::render(RenderScene const& scene)
 				options.sortKey = -static_cast<float>(glm::length(object.position - scene.camera.position));
 			}
 			impl.customDraws.push_back(CustomDraw {
-				impl.bakedMesh(object.mesh, data, object.material, material->description),
+				impl.bakedMesh(object.mesh, data, object.material, material->description, object.scale.x * object.scale.y * object.scale.z < 0.0),
 				texture != nullptr ? impl.texturedMeshMaterial(*texture, material->description.emissive >= 0.5f, blended)
 					: impl.customMaterial(material->description.emissive >= 0.5f, blended),
 				impl.relative(object.position),

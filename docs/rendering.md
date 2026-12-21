@@ -68,6 +68,8 @@ built-in keyboard and mouse camera controls are disabled; the engine owns the ca
 | Material texture | `setObjectTexturePath` (library caches textures by path) | Primitives only. Paths come from `AssetManager::resolve`. |
 | Sprite | textured quad: `createTexture2D*`, a `Textured` alpha-blended material, `drawMesh` in the transparent layer | See Sprites below. |
 
+Custom meshes with a negative-determinant scale use a cached winding-reversed mesh so their front faces remain visible. This does not change vertex normals or the original mesh data.
+
 ### Sprites
 
 A sprite is a textured quad: a `RenderSprite` in `RenderScene::sprites`, or an entity with a `SpriteRendererComponent` (position from its transform, interpolated like meshes).
