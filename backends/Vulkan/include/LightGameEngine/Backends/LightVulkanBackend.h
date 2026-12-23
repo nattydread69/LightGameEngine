@@ -25,9 +25,31 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace lge
 {
+
+// One image a post-processing pass samples: input i of a pass is binding i of set 0.
+struct PostProcessInput
+{
+	enum class Source
+	{
+		SceneColor, // the scene, linear RGBA16F
+		SceneDepth, // Vulkan depth in .r (0 near, 1 far), nearest filtering
+		PassOutput  // the output of the earlier pass `pass`
+	};
+	Source source = Source::SceneColor;
+	std::uint32_t pass = 0;
+};
+
+// One full-screen pass. The vertex shader is built in; the fragment shader receives `layout(location = 0) in vec2 uv`, (0, 0) top left.
+struct PostProcessPass
+{
+	std::filesystem::path fragmentShader; // compiled SPIR-V
+	float scale = 1.0f;                   // output size relative to the window; ignored for the last pass
+	std::vector<PostProcessInput> inputs;
+};
 
 struct LightVulkanBackendConfig
 {
@@ -85,6 +107,14 @@ public:
 	void resize(std::uint32_t width, std::uint32_t height) override;
 	void render(RenderScene const& scene) override;
 	[[nodiscard]] RenderStatistics statistics() const override;
+
+	// Whether setPostProcess() can work: LightVulkanGraphics offers post-processing and was built with its GUI layer, which draws
+	// screen text after the passes, so text is not affected by them.
+	[[nodiscard]] bool supportsPostProcessing() const noexcept;
+	// Draws the scene into an off-screen target and runs these passes over it; the last one writes the window. An empty list restores
+	// direct drawing. This rebuilds pipelines, so call it when the setting changes, not every frame. Throws std::invalid_argument for a
+	// bad chain and std::runtime_error if the device or library cannot do it.
+	void setPostProcess(std::vector<PostProcessPass> const& passes);
 
 	// Writes the next presented frame to a PNG file (for documentation and automated
 	// visual checks). The file is written during a later frame.

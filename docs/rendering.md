@@ -173,3 +173,7 @@ reference counting or hot reload.
 `LightVulkanBackend::setFullscreen(bool)` / `isFullscreen()` switch between fullscreen on the primary monitor (at its current video mode) and the window (`glfwSetWindowMonitor`). Leaving fullscreen restores the windowed position and size the window had before. The swapchain follows through the graphics library's own resize handling; call these on the thread that owns the backend. Call them from the frame callback, once the window is showing: on Wayland a window put on a monitor while it is still hidden reports fullscreen but never takes the monitor's size (a black screen), so there is deliberately no "start fullscreen" config option.
 
 `LightVulkanBackend::setCursorCaptured(bool)` / `isCursorCaptured()` hide the cursor and lock it to the window (`GLFW_CURSOR_DISABLED`) for mouse look, or restore it; `InputState::mouseDelta()` then reports unbounded relative movement. Call them from the frame callback on the thread that owns the backend.
+
+## Post-processing
+
+`LightVulkanBackend::setPostProcess(passes)` draws the scene into an off-screen linear RGBA16F target and runs the application's full-screen fragment shaders over it; each pass may sample the scene colour, the scene depth and earlier passes. An empty list restores direct drawing. Screen text is drawn after the last pass. `supportsPostProcessing()` is false unless LightVulkanGraphics has post-processing and was built with its GUI layer (without it, text is part of the scene and would be processed too).

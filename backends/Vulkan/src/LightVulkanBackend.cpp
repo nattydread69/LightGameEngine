@@ -1310,6 +1310,49 @@ RenderStatistics LightVulkanBackend::statistics() const
 	return result;
 }
 
+#if defined(LVG_WITH_UI) && __has_include(<PostProcess.h>)
+#define LGE_HAS_POST_PROCESS 1
+#else
+#define LGE_HAS_POST_PROCESS 0
+#endif
+
+bool LightVulkanBackend::supportsPostProcessing() const noexcept
+{
+	return LGE_HAS_POST_PROCESS != 0;
+}
+
+void LightVulkanBackend::setPostProcess(std::vector<PostProcessPass> const& passes)
+{
+#if LGE_HAS_POST_PROCESS
+	if (passes.empty())
+	{
+		impl_->graphics->clearPostProcess();
+		return;
+	}
+	lg::PostProcessChain chain;
+	for (PostProcessPass const& pass : passes)
+	{
+		lg::PostProcessPass out;
+		out.fragmentShader = pass.fragmentShader.string();
+		out.scale = pass.scale;
+		for (PostProcessInput const& input : pass.inputs)
+		{
+			lg::PostInputKind const kind = input.source == PostProcessInput::Source::SceneColor ? lg::PostInputKind::SceneColor
+				: input.source == PostProcessInput::Source::SceneDepth ? lg::PostInputKind::SceneDepth
+				: lg::PostInputKind::PassOutput;
+			out.inputs.push_back({kind, input.pass, {}});
+		}
+		chain.passes.push_back(std::move(out));
+	}
+	impl_->graphics->setPostProcess(chain);
+#else
+	if (!passes.empty())
+	{
+		throw std::runtime_error("LightVulkanBackend::setPostProcess: this LightVulkanGraphics build cannot post-process");
+	}
+#endif
+}
+
 void LightVulkanBackend::requestScreenshot(std::filesystem::path const& path)
 {
 	Impl* const impl = impl_.get();
