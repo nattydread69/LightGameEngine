@@ -100,10 +100,13 @@ public:
 	// IRenderer
 	MeshHandle createMesh(MeshDescription const& description) override;
 	void destroyMesh(MeshHandle mesh) override;
+	void updateMesh(MeshHandle mesh, MeshData const& data) override;
 	MaterialHandle createMaterial(MaterialDescription const& description) override;
 	void destroyMaterial(MaterialHandle material) override;
 	TextureHandle createTexture(TextureDescription const& description) override;
 	void destroyTexture(TextureHandle texture) override;
+	ShaderHandle createShader(ShaderDescription const& description) override;
+	void destroyShader(ShaderHandle shader) override;
 	void resize(std::uint32_t width, std::uint32_t height) override;
 	void render(RenderScene const& scene) override;
 	[[nodiscard]] RenderStatistics statistics() const override;
@@ -115,6 +118,10 @@ public:
 	// direct drawing. This rebuilds pipelines, so call it when the setting changes, not every frame. Throws std::invalid_argument for a
 	// bad chain and std::runtime_error if the device or library cannot do it.
 	void setPostProcess(std::vector<PostProcessPass> const& passes);
+
+	// Whether the window encodes colours to sRGB when it stores them. True: write linear colours (the usual case). False: what a shader or a
+	// vertex colour writes is shown as it is, so encode it yourself. Always false with a LightVulkanGraphics too old to say (before 3.6).
+	[[nodiscard]] bool swapchainIsSrgb() const noexcept;
 
 	// Writes the next presented frame to a PNG file (for documentation and automated
 	// visual checks). The file is written during a later frame.

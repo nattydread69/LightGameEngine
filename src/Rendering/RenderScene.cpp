@@ -98,6 +98,19 @@ glm::vec4 atlasFrame(std::uint32_t const columns, std::uint32_t const rows, std:
 	return {u, v, u + width, v + height};
 }
 
+std::size_t textureTexelBytes(TextureFormat const format) noexcept
+{
+	return format == TextureFormat::Rgba32Float ? 16 : format == TextureFormat::Rgba16Float ? 8 : 4;
+}
+
+void validateShaderDescription(ShaderDescription const& description)
+{
+	if (description.vertexSpirvPath.empty() || description.fragmentSpirvPath.empty())
+	{
+		throw std::invalid_argument("ShaderDescription: a vertex and a fragment SPIR-V file are needed");
+	}
+}
+
 void validateTextureDescription(TextureDescription const& description)
 {
 	bool const hasPath = !description.path.empty();
@@ -107,13 +120,17 @@ void validateTextureDescription(TextureDescription const& description)
 	{
 		throw std::invalid_argument("TextureDescription: give exactly one of path, rgba8 and encoded");
 	}
+	if (description.format != TextureFormat::Rgba8 && !hasPixels)
+	{
+		throw std::invalid_argument("TextureDescription: float formats take raw pixels only");
+	}
 	if (hasPixels)
 	{
 		if (description.width == 0 || description.height == 0 || description.width > 16384 || description.height > 16384)
 		{
 			throw std::invalid_argument("TextureDescription: width and height must be between 1 and 16384");
 		}
-		std::size_t const expected = static_cast<std::size_t>(description.width) * description.height * 4;
+		std::size_t const expected = static_cast<std::size_t>(description.width) * description.height * textureTexelBytes(description.format);
 		if (description.rgba8.size() != expected)
 		{
 			throw std::invalid_argument("TextureDescription: rgba8 holds " + std::to_string(description.rgba8.size()) + " bytes, expected " + std::to_string(expected));
@@ -176,6 +193,16 @@ void validateMeshData(MeshData const& data)
 	for (glm::vec2 const& uv : data.uvs)
 	{
 		if (!finite(uv)) throw std::invalid_argument("MeshData: UVs must be finite");
+	}
+}
+
+void validateMeshUpdate(MeshData const& current, MeshData const& replacement)
+{
+	validateMeshData(replacement);
+	if (replacement.vertices.size() != current.vertices.size() || replacement.indices.size() != current.indices.size()
+		|| replacement.uvs.empty() != current.uvs.empty())
+	{
+		throw std::invalid_argument("MeshData: an update must keep the vertex count, the index count and the presence of UVs");
 	}
 }
 

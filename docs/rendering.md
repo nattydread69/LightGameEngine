@@ -11,6 +11,11 @@ class IRenderer
 	void destroyMesh(MeshHandle);
 	MaterialHandle createMaterial(MaterialDescription const&); // colour, emissive, texture
 	void destroyMaterial(MaterialHandle);
+	TextureHandle createTexture(TextureDescription const&); // 8-bit image, or raw 16/32-bit float data
+	void destroyTexture(TextureHandle);
+	void updateMesh(MeshHandle, MeshData const&);          // same vertex and index counts (optional)
+	ShaderHandle createShader(ShaderDescription const&);   // application SPIR-V for custom meshes (optional)
+	void destroyShader(ShaderHandle);
 	void resize(std::uint32_t width, std::uint32_t height);
 	void render(RenderScene const&);                       // one frame
 	RenderStatistics statistics() const;
@@ -60,7 +65,7 @@ built-in keyboard and mouse camera controls are disabled; the engine owns the ca
 |---|---|---|
 | Primitive mesh + material | instanced "flexible shape" object (`addObject`, `ShapeType::CUBE/SPHERE/...`) | One library object per `RenderObjectId`, kept across frames. Only changed properties are sent (`updateObjectProperties`, `setObjectColor`, `setObjectEmissive`, `setObjectTexturePath`), so static objects cost nothing after their first frame. |
 | Object no longer submitted | `setObjectVisible(false)`, slot recycled | No add/remove churn; indices stay stable. |
-| Custom mesh | `createStaticMesh` + `drawMesh` with a `VertexColorLit`/`VertexColorUnlit` material | The material's base colour is baked into the vertex colours, one GPU mesh per (mesh, material) pair, created lazily. Emissive ≥ 0.5 selects the unlit shader. Draw registrations are only rebuilt when the set of custom draws changes, because each `drawMesh` re-sorts the library's draw list. |
+| Custom mesh | `createStaticMesh` + `drawMesh` with a `VertexColorLit`/`VertexColorUnlit` (or `SceneLit`, `CustomTextured`) material | The material's base colour is baked into the vertex colours, one GPU mesh per (mesh, material) pair, created lazily. Emissive ≥ 0.5 selects the unlit shader. Draw registrations are only rebuilt when the set of custom draws changes, because each `drawMesh` re-sorts the library's draw list. |
 | `RenderCamera` | `setCameraLookAt`, `setCameraProjection`, `setCameraOrthoHeight`, `setCameraFov`, `setCameraPlanes` | Camera roll is not representable. |
 | `RenderLight` | `clearLights` + `addLight` | Only re-sent when the light list changes. At most `MaxForwardLights` (16). |
 | `RenderEnvironment` | `setClearColor`, `setAmbientLight`, optional gradient sky mesh | Background and ambient are only sent on change; the gradient follows the camera. |
@@ -140,6 +145,37 @@ workarounds below only when built against 3.2:
 With 3.3 the backend uses plain near/far planes, adds no placeholder object, and
 reports `VkApp::getSwapchainExtent()`. On Wayland HiDPI displays this means rendering
 at native resolution (2880 × 1800 instead of 1440 × 900 on the development machine).
+
+## Lit custom meshes, mesh updates and application shaders
+
+**Scene lighting.** `MaterialDescription::lit` (default off) lights a custom mesh with the scene's lights and ambient light, as primitives are
+lit, makes it receive their shadows and, unless it is blended, cast them. Without it custom meshes keep the library's fixed key light; emissive
+materials stay unlit. It needs LightVulkanGraphics with `LVG_HAS_SCENE_LIT`; with an older library the flag has no effect.
+LightVulkanGraphics centres a directional shadow volume on its primitive objects; when a frame has none and meshes cast shadows, the backend
+centres an unpinned volume on what the camera looks at.
+
+**Updating a mesh.** `updateMesh` keeps the handle and replaces vertices and indices; the counts and the presence of UVs must not change. The
+backend switches the mesh to a ring of three dynamic GPU meshes, so a frame in flight is never overwritten.
+
+**Application shaders.** `createShader` takes a vertex and a fragment SPIR-V file (LightVulkanGraphics 3.6 or later); a material naming it in
+`MaterialDescription::shader` draws custom meshes with it. The interface is LightVulkanGraphics' `ShaderSelection::CustomTextured`:
+
+| What | Where |
+|---|---|
+| Vertex inputs | locations 0-3: position, normal, colour (times the material's `baseColor`), uv (times `textureTiling`) |
+| Camera (vertex stage only) | set 0, binding 0: `mat4 model, view, projection` |
+| Model matrix | vertex push constant |
+| Lights and ambient | set 0, binding 1, as in `flexible_shape.frag` |
+| Shadow maps | set 0, binding 2: `sampler2DArrayShadow` |
+| `shaderTextures[i]`, i = 0..7 | set 1, binding i; unset ones read white |
+| `shaderParameters` (32 floats) | set 1, binding 8: a 9 x 1 RGBA32F texture, texels 0-7, read with `texelFetch` |
+| Render origin | texel 8 of the same texture, xyz |
+
+All positions a shader sees are relative to the render origin (see Precision above): add texel 8 to get world coordinates, for example to tile a
+texture over the world. A material is skipped while its shader or one of its textures is destroyed. `MaterialDescription::lit` controls only
+whether such a mesh casts shadows. Depth is written unless `customMeshAlphaBlending` is set; back faces are culled.
+
+**Swapchain encoding.** `LightVulkanBackend::swapchainIsSrgb()` says whether colours are encoded on the way to the window.
 
 ## NullRenderer
 

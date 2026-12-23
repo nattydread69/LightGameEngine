@@ -146,8 +146,9 @@ the wrong place for licence checking. Applications that sell editions supply the
   and optional texture; vertex-coloured custom meshes; up to 16 directional/point/spot
   lights with directional/spot shadows; screen text. There are no sprites, skeletal
   animation, particles or post-processing in the engine yet.
-- **Custom meshes** cannot be textured, and their material colour is baked into a
-  per-(mesh, material) copy of the vertex data.
+- **Custom meshes** take one texture, their material colour being baked into a
+  per-(mesh, material) copy of the vertex data. `MaterialDescription::lit` lights them with the scene's lights and shadows, and application
+  shaders (`createShader`) replace the built-in shading; see [docs/rendering.md](docs/rendering.md).
 - **Camera roll** is not representable by the LightVulkanGraphics camera.
 - **Window extent on HiDPI with LightVulkanGraphics 3.2:** 3.2 has no swapchain-size
   query, so the backend reports the window size, which understates the drawable size on

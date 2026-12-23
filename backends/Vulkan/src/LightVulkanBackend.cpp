@@ -114,7 +114,27 @@ struct MaterialRecord
 {
 	MaterialDescription description;
 	std::string texturePath;
+	// Materials with application shaders: their graphics material and its parameter texture, made on first use.
+	std::optional<lg::MaterialHandle> shaderMaterial;
+	lg::Texture2DHandle shaderParameters;
+	// The render origin those parameters were last written with.
+	glm::dvec3 shaderOrigin {0.0};
 };
+
+// The GPU copy of one (mesh, material) pair. It is a static mesh until the engine mesh is first updated; from then on it is a ring of dynamic
+// meshes, because LightVulkanGraphics writes their buffers in place while earlier frames may still be reading them.
+struct BakedMesh
+{
+	lg::MeshHandle current;
+	bool dynamic = false;
+	std::array<std::optional<lg::MeshHandle>, 3> ring {}; // frames in flight + 1
+	std::size_t slot = 0;
+	std::uint64_t writtenFrame = 0;
+};
+
+// Roughness of lit custom meshes: that of LightVulkanGraphics' cube, so a lit mesh matches the primitive beside it.
+constexpr float litRoughness = 0.8f;
+static_assert(framesInFlight + 1 == std::tuple_size_v<decltype(BakedMesh::ring)>);
 
 // One LightVulkanGraphics instanced object, reused across frames for the same
 // RenderObjectId and recycled (hidden) when that id disappears.
@@ -160,7 +180,7 @@ struct CustomDraw
 		return mesh.index == other.mesh.index && mesh.generation == other.mesh.generation &&
 			material.index == other.material.index && material.generation == other.material.generation &&
 			position == other.position && rotation == other.rotation && scale == other.scale &&
-			options.layer == other.options.layer && options.sortKey == other.options.sortKey;
+			options.layer == other.options.layer && options.sortKey == other.options.sortKey && options.castsShadow == other.options.castsShadow;
 	}
 };
 
@@ -194,6 +214,8 @@ struct TextureRecord
 	// Custom meshes share a pipeline per texture, lighting and blending mode.
 	std::array<lg::MaterialHandle, 4> meshMaterial {};
 	std::array<bool, 4> hasMeshMaterial {};
+	// Scene-lit custom meshes, indexed by "blended".
+	std::array<std::optional<lg::MaterialHandle>, 2> litMaterial {};
 };
 
 // Sprite quads differ only by UV rectangle and tint, so one baked mesh serves every sprite that
@@ -276,8 +298,10 @@ struct LightVulkanBackend::Impl
 	std::vector<TextSlot> textSlots;
 	std::unordered_map<RenderObjectId, std::uint32_t> textSlotById;
 
-	std::map<BakeKey, lg::MeshHandle> bakedMeshes;
+	std::map<BakeKey, BakedMesh> bakedMeshes;
 	std::array<std::optional<lg::MaterialHandle>, 4> customMaterials;
+	std::array<std::optional<lg::MaterialHandle>, 2> litMaterials;
+	HandlePool<ShaderTag, ShaderDescription> shaders;
 	std::optional<lg::MeshHandle> skyMesh;
 	std::optional<lg::MaterialHandle> skyMaterial;
 	glm::vec3 skyZenith {-1.0f};
@@ -291,6 +315,8 @@ struct LightVulkanBackend::Impl
 	std::vector<RenderLight> submittedLights;
 	glm::dvec3 submittedLightOrigin {0.0};
 	bool lightsInitialised = false;
+	// Whether shadow centres were set by centreMeshShadows.
+	bool followingCamera = false;
 	std::optional<RenderEnvironment> submittedEnvironment;
 
 	glm::dvec3 renderOrigin {0.0};
@@ -566,14 +592,9 @@ struct LightVulkanBackend::Impl
 		return texture.meshMaterial[index];
 	}
 
-	lg::MeshHandle bakedMesh(MeshHandle const mesh, MeshData const& data, MaterialHandle const material,
-		MaterialDescription const& description, bool const mirrored)
+	// The material's base colour and texture tiling are part of the GPU vertices.
+	static lg::MeshData bake(MeshData const& data, MaterialDescription const& description, bool const mirrored)
 	{
-		BakeKey const key {mesh.index, mesh.generation, material.index, material.generation, mirrored};
-		if (auto const found = bakedMeshes.find(key); found != bakedMeshes.end())
-		{
-			return found->second;
-		}
 		lg::MeshData baked;
 		baked.vertices.reserve(data.vertices.size());
 		for (std::size_t i = 0; i < data.vertices.size(); ++i)
@@ -591,9 +612,160 @@ struct LightVulkanBackend::Impl
 		{
 			for (std::size_t i = 0; i + 2 < baked.indices.size(); i += 3) std::swap(baked.indices[i + 1], baked.indices[i + 2]);
 		}
-		lg::MeshHandle const handle = graphics->createStaticMesh(baked);
-		bakedMeshes.emplace(key, handle);
-		return handle;
+		return baked;
+	}
+
+	lg::MeshHandle bakedMesh(MeshHandle const mesh, MeshData const& data, MaterialHandle const material,
+		MaterialDescription const& description, bool const mirrored)
+	{
+		BakeKey const key {mesh.index, mesh.generation, material.index, material.generation, mirrored};
+		if (auto const found = bakedMeshes.find(key); found != bakedMeshes.end())
+		{
+			return found->second.current;
+		}
+		BakedMesh entry;
+		entry.current = graphics->createStaticMesh(bake(data, description, mirrored));
+		return bakedMeshes.emplace(key, entry).first->second.current;
+	}
+
+	void releaseLater(lg::MeshHandle const mesh)
+	{
+		pendingReleases.push_back(PendingMeshRelease {mesh, frameNumber + framesInFlight + 1});
+	}
+
+	// Writes new data into every GPU copy of an engine mesh.
+	void rewriteBakedMeshes(MeshHandle const mesh, MeshData const& data)
+	{
+		for (auto& [key, entry] : bakedMeshes)
+		{
+			if (std::get<0>(key) != mesh.index || std::get<1>(key) != mesh.generation)
+			{
+				continue;
+			}
+			MaterialRecord const* const material = materials.get(MaterialHandle {std::get<2>(key), std::get<3>(key)});
+			if (material == nullptr)
+			{
+				continue;
+			}
+			lg::MeshData const baked = bake(data, material->description, std::get<4>(key));
+			if (!entry.dynamic)
+			{
+				releaseLater(entry.current);
+				entry.dynamic = true;
+			}
+			else if (entry.writtenFrame != frameNumber)
+			{
+				// The buffer written last may have been submitted, so take the next one. Writes between two frames share a buffer.
+				entry.slot = (entry.slot + 1) % entry.ring.size();
+			}
+			std::optional<lg::MeshHandle>& target = entry.ring[entry.slot];
+			if (!target)
+			{
+				target = graphics->createDynamicMesh(baked.vertices.size(), baked.indices.size());
+			}
+			graphics->updateDynamicMesh(*target, baked);
+			entry.current = *target;
+			entry.writtenFrame = frameNumber;
+		}
+	}
+
+	lg::MaterialHandle litMeshMaterial(TextureRecord* const texture, bool const blended)
+	{
+		std::optional<lg::MaterialHandle>& cached = texture != nullptr ? texture->litMaterial[blended ? 1 : 0] : litMaterials[blended ? 1 : 0];
+		if (!cached)
+		{
+			lg::MaterialDescription description;
+#ifdef LVG_HAS_SCENE_LIT
+			description.shaderProgram.selection = lg::ShaderSelection::SceneLit;
+#endif
+			if (texture != nullptr) description.textures[0] = texture->gpu;
+			description.parameters2.x = litRoughness;
+			description.alphaBlendingEnabled = blended;
+			description.depthWriteEnabled = !blended;
+			cached = graphics->createMaterial(description);
+		}
+		return *cached;
+	}
+
+	// The graphics material of an engine material with application shaders, or nullopt if something it uses has been destroyed.
+	// The application's parameters followed by one texel holding the world position of the render origin.
+	std::array<float, materialShaderParameterCount + 4> shaderParameterTexels(MaterialDescription const& material) const
+	{
+		std::array<float, materialShaderParameterCount + 4> texels {};
+		std::copy(material.shaderParameters.begin(), material.shaderParameters.end(), texels.begin());
+		for (int axis = 0; axis < 3; ++axis) texels[materialShaderParameterCount + static_cast<std::size_t>(axis)] = static_cast<float>(renderOrigin[axis]);
+		return texels;
+	}
+
+	std::optional<lg::MaterialHandle> shaderMeshMaterial(MaterialRecord& record)
+	{
+		MaterialDescription const& material = record.description;
+		ShaderDescription const* const shader = shaders.get(material.shader);
+		if (shader == nullptr)
+		{
+			return std::nullopt;
+		}
+		for (TextureHandle const texture : material.shaderTextures)
+		{
+			if (texture.isValid() && textures.get(texture) == nullptr)
+			{
+				return std::nullopt;
+			}
+		}
+#ifdef LVG_HAS_CUSTOM_TEXTURED
+		if (!record.shaderMaterial)
+		{
+			lg::MaterialDescription description;
+			description.shaderProgram.selection = lg::ShaderSelection::CustomTextured;
+			description.shaderProgram.vertexShader = shader->vertexSpirvPath;
+			description.shaderProgram.fragmentShader = shader->fragmentSpirvPath;
+			description.alphaBlendingEnabled = material.customMeshAlphaBlending;
+			description.depthWriteEnabled = !material.customMeshAlphaBlending;
+			for (std::size_t i = 0; i < material.shaderTextures.size(); ++i)
+			{
+				if (TextureRecord const* const texture = textures.get(material.shaderTextures[i]))
+				{
+					description.textures[i] = texture->gpu;
+				}
+			}
+			lg::Texture2DDescription parameters;
+			std::array<float, materialShaderParameterCount + 4> const texels = shaderParameterTexels(material);
+			parameters.width = static_cast<std::uint32_t>(texels.size() / 4);
+			parameters.height = 1;
+			parameters.format = lg::Texture2DFormat::RGBA32_SFLOAT;
+			parameters.filter = lg::Texture2DFilter::Nearest;
+			parameters.repeat = false;
+			parameters.generateMipmaps = false;
+			record.shaderParameters = graphics->createTexture2D(parameters, texels.data(), sizeof(texels));
+			record.shaderOrigin = renderOrigin;
+			description.textures[material.shaderTextures.size()] = record.shaderParameters;
+			record.shaderMaterial = graphics->createMaterial(description);
+		}
+		else if (record.shaderOrigin != renderOrigin)
+		{
+			std::array<float, materialShaderParameterCount + 4> const texels = shaderParameterTexels(material);
+			graphics->updateTexture2D(record.shaderParameters, texels.data(), sizeof(texels));
+			record.shaderOrigin = renderOrigin;
+		}
+#endif
+		return record.shaderMaterial;
+	}
+
+	// Releases the graphics material of an application-shader material once no frame in flight can use it.
+	void retireShaderMaterial(MaterialRecord& record)
+	{
+		if (!record.shaderMaterial)
+		{
+			return;
+		}
+		lg::lightVulkanGraphics* const library = graphics.get();
+		pendingActions.push_back(PendingAction {[library, material = *record.shaderMaterial, parameters = record.shaderParameters]
+			{
+				library->destroyMaterial(material);
+				library->destroyTexture2D(parameters);
+			}, frameNumber + framesInFlight + 1});
+		record.shaderMaterial.reset();
+		customDrawsDirty = true;
 	}
 
 	// Schedules GPU release of every baked mesh built from the given engine resource.
@@ -604,7 +776,17 @@ struct LightVulkanBackend::Impl
 		{
 			if (matches(it->first))
 			{
-				pendingReleases.push_back(PendingMeshRelease {it->second, frameNumber + framesInFlight + 1});
+				if (it->second.dynamic)
+				{
+					for (std::optional<lg::MeshHandle> const& mesh : it->second.ring)
+					{
+						if (mesh) releaseLater(*mesh);
+					}
+				}
+				else
+				{
+					releaseLater(it->second.current);
+				}
 				it = bakedMeshes.erase(it);
 				customDrawsDirty = true;
 			}
@@ -808,6 +990,30 @@ struct LightVulkanBackend::Impl
 		submittedLights = lights;
 		submittedLightOrigin = renderOrigin;
 		lightsInitialised = true;
+	}
+
+	// LightVulkanGraphics centres an unpinned directional shadow volume on its visible shape objects, or on the render origin when there are
+	// none, which can be a kilometre away. Meshes that cast shadows are not counted, so in a scene made only of them centre the volume on what
+	// the camera looks at: one half-width (LightVulkanGraphics' default is 20 m) along its view.
+	void centreMeshShadows(std::vector<RenderLight> const& lights, RenderCamera const& camera)
+	{
+		bool const needed = objectSlotById.empty()
+			&& std::any_of(customDraws.begin(), customDraws.end(), [](CustomDraw const& draw) { return draw.options.castsShadow; });
+		if (!needed && !followingCamera)
+		{
+			return;
+		}
+		std::size_t const count = std::min(lights.size(), lg::MaxForwardLights);
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			RenderLight const& light = lights[i];
+			if (light.type == LightType::Directional && light.castsShadow && !light.shadowCenterPinned)
+			{
+				double const ahead = light.shadowOrthographicSize > 0.0f ? light.shadowOrthographicSize : 20.0;
+				graphics->setLightShadowCenter(i, needed ? std::optional<glm::vec3> {relative(camera.position + camera.forward() * ahead)} : std::nullopt);
+			}
+		}
+		followingCamera = needed;
 	}
 
 	void applyTexts(std::vector<ScreenText> const& texts)
@@ -1123,6 +1329,19 @@ MeshHandle LightVulkanBackend::createMesh(MeshDescription const& description)
 	return impl_->meshes.insert(description);
 }
 
+void LightVulkanBackend::updateMesh(MeshHandle const mesh, MeshData const& data)
+{
+	MeshDescription* const found = impl_->meshes.get(mesh);
+	MeshData* const current = found != nullptr ? std::get_if<MeshData>(&found->geometry) : nullptr;
+	if (current == nullptr)
+	{
+		throw std::invalid_argument("LightVulkanBackend::updateMesh: not a live custom mesh");
+	}
+	validateMeshUpdate(*current, data);
+	*current = data;
+	impl_->rewriteBakedMeshes(mesh, *current);
+}
+
 void LightVulkanBackend::destroyMesh(MeshHandle const mesh)
 {
 	if (!impl_->meshes.erase(mesh))
@@ -1137,12 +1356,16 @@ void LightVulkanBackend::destroyMesh(MeshHandle const mesh)
 
 MaterialHandle LightVulkanBackend::createMaterial(MaterialDescription const& description)
 {
-	MaterialRecord record {description, description.texture.empty() ? std::string {} : description.texture.string()};
+	MaterialRecord record {description, description.texture.empty() ? std::string {} : description.texture.string(), std::nullopt, {}, {}};
 	return impl_->materials.insert(std::move(record));
 }
 
 void LightVulkanBackend::destroyMaterial(MaterialHandle const material)
 {
+	if (MaterialRecord* const record = impl_->materials.get(material))
+	{
+		impl_->retireShaderMaterial(*record);
+	}
 	if (!impl_->materials.erase(material))
 	{
 		throw std::invalid_argument("LightVulkanBackend::destroyMaterial: handle is invalid or already destroyed");
@@ -1166,6 +1389,21 @@ TextureHandle LightVulkanBackend::createTexture(TextureDescription const& descri
 	gpuDescription.generateMipmaps = description.mipmaps;
 	TextureRecord record;
 	record.description = description;
+#ifdef LVG_HAS_FLOAT_TEXTURE2D
+	if (description.format != TextureFormat::Rgba8)
+	{
+		bool const wide = description.format == TextureFormat::Rgba32Float;
+		gpuDescription.format = wide ? lg::Texture2DFormat::RGBA32_SFLOAT : lg::Texture2DFormat::RGBA16_SFLOAT;
+		gpuDescription.generateMipmaps = false;
+		// 32-bit floats are not guaranteed to be filterable.
+		if (wide) gpuDescription.filter = lg::Texture2DFilter::Nearest;
+	}
+#else
+	if (description.format != TextureFormat::Rgba8)
+	{
+		throw std::runtime_error("LightVulkanBackend::createTexture: float textures need LightVulkanGraphics 3.6");
+	}
+#endif
 	if (!description.path.empty() || !description.encoded.empty())
 	{
 		std::vector<std::uint8_t> bytes = description.encoded;
@@ -1206,6 +1444,12 @@ void LightVulkanBackend::destroyTexture(TextureHandle const texture)
 	// The material must go before the texture it samples, and neither while a frame in flight may
 	// still draw with them.
 	TextureRecord const record = *found;
+	// Shader materials sampling it go first.
+	impl.materials.forEach([&impl, texture](MaterialHandle, MaterialRecord& material)
+		{
+			auto const& used = material.description.shaderTextures;
+			if (std::find(used.begin(), used.end(), texture) != used.end()) impl.retireShaderMaterial(material);
+		});
 	impl.textures.erase(texture);
 	impl.customDrawsDirty = true;
 	lg::lightVulkanGraphics* const graphics = impl.graphics.get();
@@ -1222,8 +1466,54 @@ void LightVulkanBackend::destroyTexture(TextureHandle const texture)
 			{
 				if (record.hasMeshMaterial[which]) graphics->destroyMaterial(record.meshMaterial[which]);
 			}
+			for (std::optional<lg::MaterialHandle> const& material : record.litMaterial)
+			{
+				if (material) graphics->destroyMaterial(*material);
+			}
 			graphics->destroyTexture2D(record.gpu);
 		}, impl.frameNumber + framesInFlight + 1});
+}
+
+ShaderHandle LightVulkanBackend::createShader(ShaderDescription const& description)
+{
+	validateShaderDescription(description);
+#ifndef LVG_HAS_CUSTOM_TEXTURED
+	throw std::runtime_error("LightVulkanBackend::createShader: application shaders need LightVulkanGraphics 3.6");
+#else
+	// Check now, so a bad file is reported here rather than in the middle of a frame.
+	for (std::filesystem::path const& path : {description.vertexSpirvPath, description.fragmentSpirvPath})
+	{
+		std::ifstream file(path, std::ios::binary);
+		std::uint32_t magic = 0;
+		if (!file.read(reinterpret_cast<char*>(&magic), sizeof(magic)) || magic != 0x07230203u)
+		{
+			throw std::runtime_error("LightVulkanBackend::createShader: not a SPIR-V file: " + path.string());
+		}
+	}
+	return impl_->shaders.insert(description);
+#endif
+}
+
+void LightVulkanBackend::destroyShader(ShaderHandle const shader)
+{
+	Impl& impl = *impl_;
+	if (!impl.shaders.erase(shader))
+	{
+		throw std::invalid_argument("LightVulkanBackend::destroyShader: handle is invalid or already destroyed");
+	}
+	impl.materials.forEach([&impl, shader](MaterialHandle, MaterialRecord& material)
+		{
+			if (material.description.shader == shader) impl.retireShaderMaterial(material);
+		});
+}
+
+bool LightVulkanBackend::swapchainIsSrgb() const noexcept
+{
+#ifdef LVG_HAS_SWAPCHAIN_SRGB_QUERY
+	return impl_->graphics->swapchainIsSrgb();
+#else
+	return false;
+#endif
 }
 
 void LightVulkanBackend::resize(std::uint32_t, std::uint32_t)
@@ -1249,15 +1539,17 @@ void LightVulkanBackend::render(RenderScene const& scene)
 	for (RenderObject const& object : scene.objects)
 	{
 		MeshDescription const* const mesh = impl.meshes.get(object.mesh);
-		MaterialRecord const* const material = impl.materials.get(object.material);
+		MaterialRecord* const material = impl.materials.get(object.material);
 		if (mesh == nullptr || material == nullptr)
 		{
 			continue;
 		}
-		TextureRecord* const texture = material->description.customMeshTexture.isValid()
-			? impl.textures.get(material->description.customMeshTexture) : nullptr;
-		if (material->description.customMeshTexture.isValid() && texture == nullptr) continue;
 		PrimitiveShape const* const shape = std::get_if<PrimitiveShape>(&mesh->geometry);
+		bool const customPath = shape == nullptr || *shape == PrimitiveShape::Plane;
+		bool const shaded = customPath && material->description.shader.isValid();
+		TextureRecord* const texture = !shaded && material->description.customMeshTexture.isValid()
+			? impl.textures.get(material->description.customMeshTexture) : nullptr;
+		if (!shaded && material->description.customMeshTexture.isValid() && texture == nullptr) continue;
 		if (shape != nullptr && *shape != PrimitiveShape::Plane)
 		{
 			impl.syncPrimitive(object, *shape, *material);
@@ -1273,10 +1565,34 @@ void LightVulkanBackend::render(RenderScene const& scene)
 				options.layer = lg::RenderLayer::Transparent;
 				options.sortKey = -static_cast<float>(glm::length(object.position - scene.camera.position));
 			}
+			MaterialDescription const& description = material->description;
+			bool const unlit = description.emissive >= 0.5f;
+			bool lit = !unlit && description.lit;
+#ifndef LVG_HAS_SCENE_LIT
+			lit = false; // the library only has the fixed light
+#endif
+			lg::MaterialHandle gpuMaterial;
+			if (shaded)
+			{
+				std::optional<lg::MaterialHandle> const made = impl.shaderMeshMaterial(*material);
+				if (!made) continue;
+				gpuMaterial = *made;
+				lit = description.lit;
+			}
+			else if (lit)
+			{
+				gpuMaterial = impl.litMeshMaterial(texture, blended);
+			}
+			else
+			{
+				gpuMaterial = texture != nullptr ? impl.texturedMeshMaterial(*texture, unlit, blended) : impl.customMaterial(unlit, blended);
+			}
+#ifdef LVG_HAS_MESH_SHADOW_CASTERS
+			options.castsShadow = lit && !blended;
+#endif
 			impl.customDraws.push_back(CustomDraw {
-				impl.bakedMesh(object.mesh, data, object.material, material->description, object.scale.x * object.scale.y * object.scale.z < 0.0),
-				texture != nullptr ? impl.texturedMeshMaterial(*texture, material->description.emissive >= 0.5f, blended)
-					: impl.customMaterial(material->description.emissive >= 0.5f, blended),
+				impl.bakedMesh(object.mesh, data, object.material, description, object.scale.x * object.scale.y * object.scale.z < 0.0),
+				gpuMaterial,
 				impl.relative(object.position),
 				glm::quat {object.rotation},
 				glm::vec3 {object.scale}, options});
@@ -1288,6 +1604,7 @@ void LightVulkanBackend::render(RenderScene const& scene)
 	impl.hideUnseenObjects();
 	impl.submitCustomDraws();
 	impl.applyLights(scene.lights);
+	impl.centreMeshShadows(scene.lights, scene.camera);
 	impl.applyTexts(scene.texts);
 
 	impl.statistics.framesRendered = impl.frameNumber;
@@ -1307,6 +1624,7 @@ RenderStatistics LightVulkanBackend::statistics() const
 	result.meshes = impl_->meshes.size();
 	result.materials = impl_->materials.size();
 	result.textures = impl_->textures.size();
+	result.shaders = impl_->shaders.size();
 	return result;
 }
 

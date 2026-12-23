@@ -40,6 +40,20 @@ void NullRenderer::destroyMesh(MeshHandle const mesh)
 	}
 }
 
+void NullRenderer::updateMesh(MeshHandle const mesh, MeshData const& data)
+{
+	MeshDescription const* const found = meshes_.get(mesh);
+	MeshData const* const current = found != nullptr ? std::get_if<MeshData>(&found->geometry) : nullptr;
+	if (current == nullptr)
+	{
+		throw std::invalid_argument("NullRenderer::updateMesh: not a live custom mesh");
+	}
+	validateMeshUpdate(*current, data);
+	MeshDescription updated = *found;
+	updated.geometry = data;
+	*meshes_.get(mesh) = std::move(updated);
+}
+
 MaterialHandle NullRenderer::createMaterial(MaterialDescription const& description)
 {
 	return materials_.insert(description);
@@ -67,6 +81,20 @@ void NullRenderer::destroyTexture(TextureHandle const texture)
 	}
 }
 
+ShaderHandle NullRenderer::createShader(ShaderDescription const& description)
+{
+	validateShaderDescription(description);
+	return shaders_.insert(description);
+}
+
+void NullRenderer::destroyShader(ShaderHandle const shader)
+{
+	if (!shaders_.erase(shader))
+	{
+		throw std::invalid_argument("NullRenderer::destroyShader: handle is invalid or already destroyed");
+	}
+}
+
 void NullRenderer::resize(std::uint32_t const width, std::uint32_t const height)
 {
 	width_ = width;
@@ -80,8 +108,20 @@ void NullRenderer::render(RenderScene const& scene)
 	for (RenderObject const& object : scene.objects)
 	{
 		MaterialDescription const* const material = materials_.get(object.material);
-		if (meshes_.contains(object.mesh) && material != nullptr
-			&& (!material->customMeshTexture.isValid() || textures_.contains(material->customMeshTexture)))
+		bool usable = meshes_.contains(object.mesh) && material != nullptr;
+		if (usable && material->shader.isValid())
+		{
+			usable = shaders_.contains(material->shader);
+			for (TextureHandle const texture : material->shaderTextures)
+			{
+				usable = usable && (!texture.isValid() || textures_.contains(texture));
+			}
+		}
+		else if (usable)
+		{
+			usable = !material->customMeshTexture.isValid() || textures_.contains(material->customMeshTexture);
+		}
+		if (usable)
 		{
 			++drawn;
 		}
@@ -112,6 +152,7 @@ RenderStatistics NullRenderer::statistics() const
 	result.meshes = meshes_.size();
 	result.materials = materials_.size();
 	result.textures = textures_.size();
+	result.shaders = shaders_.size();
 	return result;
 }
 

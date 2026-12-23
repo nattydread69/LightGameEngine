@@ -358,3 +358,112 @@ TestCase const textureDefaults {"TextureDescription: linear with mipmaps by defa
 	}};
 
 }
+
+namespace
+{
+
+TestCase const meshUpdate {"NullRenderer: a custom mesh is updated in place with the same shape", []
+	{
+		NullRenderer renderer;
+		MeshHandle const mesh = renderer.createMesh(MeshDescription::custom(triangle(), "triangle"));
+		MeshData moved = triangle();
+		moved.vertices[0].position.x = -2.0f;
+		renderer.updateMesh(mesh, moved);
+		check(std::get<MeshData>(renderer.mesh(mesh)->geometry).vertices[0].position.x == -2.0f, "new data is held");
+		check(renderer.mesh(mesh)->name == "triangle", "name is kept");
+		checkEqual(renderer.statistics().meshes, std::size_t {1}, "no new mesh");
+		MeshData longer = triangle();
+		longer.vertices.push_back(MeshVertex {});
+		checkThrows<std::invalid_argument>([&] { renderer.updateMesh(mesh, longer); }, "vertex count must not change");
+		MeshData more = triangle();
+		more.indices = {0, 1, 2, 0, 2, 1};
+		checkThrows<std::invalid_argument>([&] { renderer.updateMesh(mesh, more); }, "index count must not change");
+		MeshData mapped = triangle();
+		mapped.uvs.resize(3);
+		checkThrows<std::invalid_argument>([&] { renderer.updateMesh(mesh, mapped); }, "uvs cannot appear");
+		MeshData broken = triangle();
+		broken.indices[0] = 9;
+		checkThrows<std::invalid_argument>([&] { renderer.updateMesh(mesh, broken); }, "data is validated");
+		MeshHandle const cube = renderer.createMesh(MeshDescription::primitive(PrimitiveShape::Cube));
+		checkThrows<std::invalid_argument>([&] { renderer.updateMesh(cube, triangle()); }, "primitives cannot be updated");
+		renderer.destroyMesh(mesh);
+		checkThrows<std::invalid_argument>([&] { renderer.updateMesh(mesh, triangle()); }, "stale handle");
+	}};
+
+TestCase const shaderMaterials {"NullRenderer: shader materials need a live shader and live textures", []
+	{
+		NullRenderer renderer;
+		checkThrows<std::invalid_argument>([&] { (void)renderer.createShader({}); }, "both stages are needed");
+		ShaderHandle const shader = renderer.createShader({"a.vert.spv", "a.frag.spv", "a"});
+		check(shader.isValid(), "handle");
+		checkEqual(renderer.statistics().shaders, std::size_t {1}, "one shader");
+		TextureDescription heights;
+		heights.width = heights.height = 2;
+		heights.format = TextureFormat::Rgba16Float;
+		heights.rgba8.resize(2 * 2 * 8);
+		TextureHandle const texture = renderer.createTexture(heights);
+		MaterialDescription description;
+		check(!description.lit && !description.shader.isValid(), "off by default");
+		description.shader = shader;
+		description.shaderTextures[3] = texture;
+		MaterialHandle const material = renderer.createMaterial(description);
+		RenderScene scene;
+		scene.objects.push_back(RenderObject {1, renderer.createMesh(MeshDescription::custom(triangle())), material});
+		renderer.render(scene);
+		checkEqual(renderer.statistics().drawnObjects, std::size_t {1}, "drawn");
+		renderer.destroyTexture(texture);
+		renderer.render(scene);
+		checkEqual(renderer.statistics().rejectedObjects, std::size_t {1}, "a destroyed texture rejects the object");
+		MaterialDescription plain = description;
+		plain.shaderTextures = {};
+		scene.objects[0].material = renderer.createMaterial(plain);
+		renderer.render(scene);
+		checkEqual(renderer.statistics().drawnObjects, std::size_t {1}, "drawn without textures");
+		renderer.destroyShader(shader);
+		renderer.render(scene);
+		checkEqual(renderer.statistics().rejectedObjects, std::size_t {1}, "a destroyed shader rejects the object");
+		checkThrows<std::invalid_argument>([&] { renderer.destroyShader(shader); }, "double destroy throws");
+	}};
+
+TestCase const floatTextures {"TextureDescription: float formats are sized by their texel and take raw pixels", []
+	{
+		NullRenderer renderer;
+		TextureDescription table;
+		table.width = 4;
+		table.height = 1;
+		table.format = TextureFormat::Rgba32Float;
+		table.rgba8.resize(4 * 16);
+		check(renderer.createTexture(table).isValid(), "32-bit floats");
+		table.rgba8.resize(4 * 4);
+		checkThrows<std::invalid_argument>([&] { (void)renderer.createTexture(table); }, "wrong byte count");
+		TextureDescription file;
+		file.path = "image.png";
+		file.format = TextureFormat::Rgba16Float;
+		checkThrows<std::invalid_argument>([&] { (void)renderer.createTexture(file); }, "no decoded float images");
+	}};
+
+// An IRenderer written before updateMesh and shaders existed still compiles, and says so when asked for them.
+class OldRenderer final : public IRenderer
+{
+public:
+	MeshHandle createMesh(MeshDescription const&) override { return {}; }
+	void destroyMesh(MeshHandle) override {}
+	MaterialHandle createMaterial(MaterialDescription const&) override { return {}; }
+	void destroyMaterial(MaterialHandle) override {}
+	TextureHandle createTexture(TextureDescription const&) override { return {}; }
+	void destroyTexture(TextureHandle) override {}
+	void resize(std::uint32_t, std::uint32_t) override {}
+	void render(RenderScene const&) override {}
+	RenderStatistics statistics() const override { return {}; }
+};
+
+TestCase const optionalRendererFeatures {"IRenderer: mesh updates and shaders are optional for a renderer", []
+	{
+		OldRenderer renderer;
+		IRenderer& base = renderer;
+		checkThrows<std::logic_error>([&] { base.updateMesh({}, triangle()); }, "update");
+		checkThrows<std::logic_error>([&] { (void)base.createShader({"a", "b", ""}); }, "create");
+		checkThrows<std::logic_error>([&] { base.destroyShader({}); }, "destroy");
+	}};
+
+}

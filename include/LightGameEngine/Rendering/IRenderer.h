@@ -23,6 +23,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <stdexcept>
 
 namespace lge
 {
@@ -45,6 +46,7 @@ struct RenderStatistics
 	std::size_t meshes = 0;
 	std::size_t materials = 0;
 	std::size_t textures = 0;
+	std::size_t shaders = 0;
 };
 
 // Backend-independent renderer. The game engine talks only to this interface.
@@ -64,6 +66,15 @@ public:
 
 	virtual MeshHandle createMesh(MeshDescription const& description) = 0;
 	virtual void destroyMesh(MeshHandle mesh) = 0;
+	// Replaces the vertices and indices of a custom mesh, keeping its handle: the cheap path for a mesh that changes often, such as a CPU
+	// animation. Throws std::invalid_argument for a stale handle, a primitive mesh or data that fails validateMeshUpdate(), and
+	// std::logic_error if this renderer does not support it.
+	virtual void updateMesh(MeshHandle mesh, MeshData const& data)
+	{
+		(void)mesh;
+		(void)data;
+		throw std::logic_error("IRenderer::updateMesh: not supported by this renderer");
+	}
 	virtual MaterialHandle createMaterial(MaterialDescription const& description) = 0;
 	virtual void destroyMaterial(MaterialHandle material) = 0;
 	// Throws std::invalid_argument for a bad description and std::runtime_error if an image file
@@ -71,6 +82,19 @@ public:
 	virtual TextureHandle createTexture(TextureDescription const& description) = 0;
 	// Sprites still using it are skipped (and counted as rejected), like stale meshes.
 	virtual void destroyTexture(TextureHandle texture) = 0;
+	// Application shaders (MaterialDescription::shader). Throws std::invalid_argument for a bad description, std::runtime_error if a file is
+	// not readable SPIR-V, and std::logic_error if this renderer does not support them.
+	virtual ShaderHandle createShader(ShaderDescription const& description)
+	{
+		(void)description;
+		throw std::logic_error("IRenderer::createShader: not supported by this renderer");
+	}
+	// Objects whose material still uses it are skipped (and counted as rejected), like stale meshes.
+	virtual void destroyShader(ShaderHandle shader)
+	{
+		(void)shader;
+		throw std::logic_error("IRenderer::destroyShader: not supported by this renderer");
+	}
 
 	// Informs the renderer of the drawable size in pixels.
 	virtual void resize(std::uint32_t width, std::uint32_t height) = 0;

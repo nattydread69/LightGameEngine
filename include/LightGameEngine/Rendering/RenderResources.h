@@ -22,6 +22,8 @@
 
 #include <glm/glm.hpp>
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -71,6 +73,10 @@ struct MeshData
 // indices or non-finite attributes. Both backends validate with this function.
 void validateMeshData(MeshData const& data);
 
+// The check behind IRenderer::updateMesh: `replacement` is valid mesh data with the same number of vertices and of indices as `current`, and has
+// uvs if and only if `current` does. Throws std::invalid_argument otherwise.
+void validateMeshUpdate(MeshData const& current, MeshData const& replacement);
+
 struct MeshDescription
 {
 	std::variant<PrimitiveShape, MeshData> geometry = PrimitiveShape::Cube;
@@ -93,6 +99,20 @@ struct MeshDescription
 	}
 };
 
+// Application shaders for custom meshes (IRenderer::createShader), as compiled SPIR-V files. See docs/rendering.md for their interface.
+struct ShaderDescription
+{
+	std::filesystem::path vertexSpirvPath;
+	std::filesystem::path fragmentSpirvPath;
+	// For diagnostics only.
+	std::string name;
+};
+
+void validateShaderDescription(ShaderDescription const& description);
+
+inline constexpr std::size_t materialShaderTextureCount = 8;
+inline constexpr std::size_t materialShaderParameterCount = 32;
+
 struct MaterialDescription
 {
 	// Linear RGBA multiplied with the mesh's vertex colours.
@@ -109,6 +129,17 @@ struct MaterialDescription
 	bool customMeshAlphaBlending = false;
 	// Optional texture for custom meshes with UVs. It must outlive the material's use.
 	TextureHandle customMeshTexture;
+	// For custom meshes (including Plane): light them with the scene's lights and ambient light, receive their shadows and, unless blended,
+	// cast shadows. Off (the default), custom meshes keep the backend's simple fixed shading. An emissive material stays unlit.
+	bool lit = false;
+	// For custom meshes: draw with these application shaders instead of the built-in ones. `lit` then only controls whether the mesh casts
+	// shadows; `customMeshTexture` and `emissive` are not used.
+	ShaderHandle shader;
+	// Read by `shader`, at descriptor set 1, bindings 0 to 7. Unset entries read white.
+	std::array<TextureHandle, materialShaderTextureCount> shaderTextures {};
+	// Read by `shader`: 128 bytes, as texels 0 to 7 of a 9 x 1 RGBA32F texture at descriptor set 1, binding 8. Texel 8.xyz is the world
+	// position of the backend's render origin: the shader's positions are relative to it (world = shader position + origin).
+	std::array<float, materialShaderParameterCount> shaderParameters {};
 };
 
 // How a texture is sampled when magnified or minified.
@@ -122,6 +153,18 @@ enum class TextureFilter : std::uint8_t
 
 // A 2D image for sprites and custom meshes. Give a file path, encoded image bytes or raw pixels.
 // Pixels are tightly packed 8-bit RGBA, first row at the top of the image.
+enum class TextureFormat : std::uint8_t
+{
+	// 8 bits per channel; `srgb` says how to read it.
+	Rgba8,
+	// 16-bit (half) floats, 8 bytes per texel: height, HDR and data textures. Never sRGB, no mipmaps.
+	Rgba16Float,
+	// 32-bit floats, 16 bytes per texel: parameter tables. Never sRGB, no mipmaps, sampled Nearest.
+	Rgba32Float
+};
+
+[[nodiscard]] std::size_t textureTexelBytes(TextureFormat format) noexcept;
+
 struct TextureDescription
 {
 	// Resolved filesystem path (see AssetManager::resolve); PNG, JPEG, BMP and TGA are decoded.
@@ -140,6 +183,8 @@ struct TextureDescription
 	std::vector<std::uint8_t> encoded;
 	// Repeat coordinates outside 0..1; sprites default to clamping.
 	bool repeat = false;
+	// The float formats take raw pixels only: `rgba8` then holds width * height * textureTexelBytes(format) bytes.
+	TextureFormat format = TextureFormat::Rgba8;
 };
 
 // Throws std::invalid_argument unless exactly one of path, encoded bytes and pixels is given and any pixels

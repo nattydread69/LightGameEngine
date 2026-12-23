@@ -36,10 +36,13 @@ class NullRenderer final : public IRenderer
 public:
 	MeshHandle createMesh(MeshDescription const& description) override;
 	void destroyMesh(MeshHandle mesh) override;
+	void updateMesh(MeshHandle mesh, MeshData const& data) override;
 	MaterialHandle createMaterial(MaterialDescription const& description) override;
 	void destroyMaterial(MaterialHandle material) override;
 	TextureHandle createTexture(TextureDescription const& description) override;
 	void destroyTexture(TextureHandle texture) override;
+	ShaderHandle createShader(ShaderDescription const& description) override;
+	void destroyShader(ShaderHandle shader) override;
 
 	void resize(std::uint32_t width, std::uint32_t height) override;
 	void render(RenderScene const& scene) override;
@@ -56,6 +59,10 @@ public:
 	[[nodiscard]] std::uint64_t resizeCount() const noexcept
 	{
 		return resizeCount_;
+	}
+	[[nodiscard]] ShaderDescription const* shader(ShaderHandle handle) const noexcept
+	{
+		return shaders_.get(handle);
 	}
 	// Copy of the most recent submission, for test assertions.
 	[[nodiscard]] RenderScene const& lastScene() const noexcept
@@ -79,6 +86,7 @@ private:
 	HandlePool<MeshTag, MeshDescription> meshes_;
 	HandlePool<MaterialTag, MaterialDescription> materials_;
 	HandlePool<TextureTag, TextureDescription> textures_;
+	HandlePool<ShaderTag, ShaderDescription> shaders_;
 	RenderStatistics statistics_;
 	RenderScene lastScene_;
 	std::uint32_t width_ = 0;

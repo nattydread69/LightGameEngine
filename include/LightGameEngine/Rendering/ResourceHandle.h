@@ -48,9 +48,11 @@ struct ResourceHandle
 struct MeshTag;
 struct MaterialTag;
 struct TextureTag;
+struct ShaderTag;
 using MeshHandle = ResourceHandle<MeshTag>;
 using MaterialHandle = ResourceHandle<MaterialTag>;
 using TextureHandle = ResourceHandle<TextureTag>;
+using ShaderHandle = ResourceHandle<ShaderTag>;
 
 // Generational slot storage behind ResourceHandle. Shared by renderer backends so
 // handle validation behaves identically everywhere.
